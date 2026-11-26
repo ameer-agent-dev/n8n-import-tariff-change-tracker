@@ -1,0 +1,4 @@
+sku,product_name,hts_code,country_of_origin,supplier_code,supplier_name,buyer_email,unit_cost_usd,baseline_duty_rate_pct
+SKU-BOLT-M12,"Grade 8.8 Alloy Steel Hex Bolts M12 (Case of 1000)",7318.15.2030,CN,SUP-APEX-METALS,"Apex Fasteners & Steel Co.",buyer-metals@local.test,321.67,0.00
+SKU-VALVE-316,"316 Stainless Steel Industrial Ball Valve 2-Inch",8481.80.9050,TW,SUP-APEX-METALS,"Apex Fasteners & Steel Co.",buyer-metals@local.test,185.00,2.00
+SKU-CONV-48V,"48V Industrial DC-DC Power Converter Module",8504.40.9550,VN,SUP-PACIFIC-ELEC,"Pacific Power Electronics Ltd.",buyer-electronics@local.test,240.00,0.00

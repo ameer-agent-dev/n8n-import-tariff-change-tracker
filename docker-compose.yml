@@ -1,0 +1,27 @@
+services:
+  proj10-mock-trade:
+    image: n8n-proj10-mock-trade:1.0.0
+    build:
+      context: .
+      dockerfile: mock-trade/Dockerfile
+    container_name: proj10-mock-trade
+    restart: unless-stopped
+    ports:
+      - "8110:8110"
+    environment:
+      - PORT=8110
+      - FIXTURE_PATH=/app/fixtures/section_232_fixture.json
+    volumes:
+      - ./tests/fixtures:/app/fixtures:ro
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8110/health', timeout=3).read()"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - n8n_shared_infra
+
+networks:
+  n8n_shared_infra:
+    external: true

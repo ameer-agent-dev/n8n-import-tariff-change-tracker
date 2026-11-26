@@ -1,0 +1,32 @@
+{
+  "count": 1,
+  "description": "Simulated Federal Register Section 232 Proclamation fixture for deterministic tariff exposure verification",
+  "results": [
+    {
+      "document_number": "2026-SEC232-9001",
+      "title": "Adjusting Imports of Derivative Steel Fasteners and Industrial Valves Under Section 232 of the Trade Expansion Act",
+      "type": "Presidential Document",
+      "subtype": "Proclamation",
+      "publication_date": "2026-11-26",
+      "effective_on": "2026-12-01",
+      "html_url": "https://www.federalregister.gov/documents/2026/11/26/2026-SEC232-9001/section-232-derivative-steel-tariff-expansion",
+      "agencies": [
+        {
+          "name": "International Trade Administration",
+          "slug": "international-trade-administration"
+        },
+        {
+          "name": "U.S. Customs and Border Protection",
+          "slug": "customs-and-border-protection"
+        },
+        {
+          "name": "Office of the United States Trade Representative",
+          "slug": "trade-representative-office-of-united-states"
+        }
+      ],
+      "abstract": "Presidential Proclamation imposing an additional 25.00% ad valorem tariff on derivative steel articles classified under HTSUS 7318.15.2030 and stainless industrial valve assemblies under subheading 8481.80, effective December 1, 2026, unless eligible for an active Chapter 99 exclusion such as 9903.88.69.",
+      "body_excerpt": "Annex I modifies Chapter 99 of the Harmonized Tariff Schedule of the United States to impose an additional 25.00% ad valorem duty on imports entered for consumption under HTS 7318.15.2030 (steel hex bolts >= 6mm) and subheading 8481.80 (industrial taps, cocks, and valves). Importers holding approved Chapter 99 exclusions may declare exclusion heading 9903.88.69 upon customs entry.",
+      "additional_duty_pct": 25.00
+    }
+  ]
+}

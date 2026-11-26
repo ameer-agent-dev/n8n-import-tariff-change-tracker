@@ -1,0 +1,29 @@
+# Environment & Secrets (NEVER commit real credentials)
+.env
+.env.*
+!.env.example
+.shared.env
+*.env.local
+*.key
+*.pem
+*.sig
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Node / Build / Logs
+node_modules/
+*.log
+*.tmp
+*.dump
+.DS_Store
+Thumbs.db
+
+# Transient test artifacts
+tests/*.tmp.json
+tests/*.pdf

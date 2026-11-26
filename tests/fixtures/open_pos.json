@@ -1,0 +1,44 @@
+[
+  {
+    "po_number": "PO-2026-1001",
+    "sku": "SKU-BOLT-M12",
+    "hts_code": "7318.15.2030",
+    "supplier_code": "SUP-APEX-METALS",
+    "supplier_name": "Apex Fasteners & Steel Co.",
+    "buyer_email": "buyer-metals@local.test",
+    "qty_open": 150,
+    "unit_cost": "321.67",
+    "po_value": "48250.50",
+    "incoterm": "FOB",
+    "eta_date": "2026-12-15",
+    "status": "open"
+  },
+  {
+    "po_number": "PO-2026-1002",
+    "sku": "SKU-VALVE-316",
+    "hts_code": "8481.80.9050",
+    "supplier_code": "SUP-APEX-METALS",
+    "supplier_name": "Apex Fasteners & Steel Co.",
+    "buyer_email": "buyer-metals@local.test",
+    "qty_open": 120,
+    "unit_cost": "185.00",
+    "po_value": "22200.00",
+    "incoterm": "FOB",
+    "eta_date": "2026-12-20",
+    "status": "open"
+  },
+  {
+    "po_number": "PO-2026-1003",
+    "sku": "SKU-CONV-48V",
+    "hts_code": "8504.40.9550",
+    "supplier_code": "SUP-PACIFIC-ELEC",
+    "supplier_name": "Pacific Power Electronics Ltd.",
+    "buyer_email": "buyer-electronics@local.test",
+    "qty_open": 80,
+    "unit_cost": "240.00",
+    "po_value": "19200.00",
+    "incoterm": "CIF",
+    "eta_date": "2026-12-28",
+    "status": "open"
+  }
+]
