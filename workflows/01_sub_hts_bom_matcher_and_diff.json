@@ -1,0 +1,267 @@
+Postgres 16 is outside the supported range and receives compatibility support only. Upgrade to Postgres 17 or newer.
+Acquiring database migration lock...
+[
+  {
+    "updatedAt": "2026-11-26T15:57:50.583Z",
+    "createdAt": "2026-11-26T15:41:53.888Z",
+    "id": "K5LSCrcaxR4QPsGE",
+    "name": "Match HTS Proclamations and Compute PO Variance",
+    "description": "Extracts 4/6/8/10-digit HTS codes via regex from Federal Register notices, diffs USITC duty rates vs hts_rate_snapshots, and computes exact NUMERIC(12,2) PO landed-cost dollar variance per SKU and supplier.",
+    "active": true,
+    "isArchived": false,
+    "nodes": [
+      {
+        "id": "a32817da-2315-4117-bc98-c87977e9de80",
+        "name": "When Called to Match HTS Exposure",
+        "type": "n8n-nodes-base.executeWorkflowTrigger",
+        "typeVersion": 1.3,
+        "position": [
+          0,
+          0
+        ],
+        "parameters": {
+          "inputSource": "workflowInputs",
+          "workflowInputs": {
+            "values": [
+              {
+                "name": "document_number",
+                "type": "string"
+              },
+              {
+                "name": "notice_title",
+                "type": "string"
+              },
+              {
+                "name": "effective_date",
+                "type": "string"
+              },
+              {
+                "name": "notice_text",
+                "type": "string"
+              },
+              {
+                "name": "additional_duty_pct",
+                "type": "string"
+              },
+              {
+                "name": "hts_revision",
+                "type": "string"
+              },
+              {
+                "name": "source_mode",
+                "type": "string"
+              },
+              {
+                "name": "usitc_rates_json",
+                "type": "string"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "63eaf439-c9b6-4f1a-ab02-d82bc650bf02",
+        "name": "Extract HTS Codes and Rate Params",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          272,
+          128
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "const src = $('When Called to Match HTS Exposure').first().json || {};\nconst docNum = String(src.document_number || '').trim();\nconst title = String(src.notice_title || '').trim();\nconst effDate = String(src.effective_date || '').trim();\nconst text = (title + ' ' + String(src.notice_text || '')).trim();\nconst htsRev = String(src.hts_revision || 'unknown').trim();\nconst sourceMode = String(src.source_mode || 'live').trim();\nconst dottedMatches = text.match(/\\b\\d{4}\\.\\d{2}(?:\\.\\d{2,4})?\\b/g) || [];\nconst headingRegex = /(?:heading|subheading|htsus?|tariff\\s+item)\\s+(\\d{4})\\b/gi;\nconst headingMatches = [];\nlet hm;\nwhile ((hm = headingRegex.exec(text)) !== null) {\n  headingMatches.push(hm[1]);\n}\nconst codeSet = new Set();\nconst prefixSet = new Set();\nfor (const raw of [...dottedMatches, ...headingMatches]) {\n  const clean = String(raw).trim();\n  const digits = clean.replace(/\\./g, '');\n  if ([4, 6, 8, 10].includes(digits.length) && !digits.startsWith('99')) {\n    codeSet.add(clean);\n    prefixSet.add(digits);\n  }\n}\nlet addPct = Number(src.additional_duty_pct);\nif (!Number.isFinite(addPct) || addPct <= 0) {\n  const pctMatch = text.match(/(?:additional|increase[ds]?|ad\\s+valorem|tariff\\s+of)[^.%]{0,45}?(\\d+(?:\\.\\d{1,2})?)\\s*%/i);\n  addPct = pctMatch ? Number(pctMatch[1]) : 0;\n}\nconst addPctStr = (Math.round((Number.isFinite(addPct) && addPct > 0 ? addPct : 0) * 100) / 100).toFixed(2);\nlet usitcRates = [];\ntry {\n  const parsed = JSON.parse(String(src.usitc_rates_json || '[]'));\n  if (Array.isArray(parsed)) usitcRates = parsed;\n} catch (e) {\n  usitcRates = [];\n}\nreturn [{\n  json: {\n    document_number: docNum,\n    notice_title: title,\n    effective_date: effDate,\n    hts_revision: htsRev,\n    source_mode: sourceMode,\n    extracted_hts_codes: Array.from(codeSet),\n    extracted_prefixes: Array.from(prefixSet),\n    additional_duty_pct: addPctStr,\n    usitc_rates: usitcRates\n  }\n}];"
+        }
+      },
+      {
+        "id": "98b6817a-ff83-4ec0-9b72-1cc5916abc76",
+        "name": "Update Notice Extracted HTS Codes",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          496,
+          128
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "UPDATE proj10_tariff.fedreg_notices SET extracted_hts_codes = $2::jsonb, additional_duty_pct = $3::numeric(6,2), processed = TRUE WHERE document_number = $1 RETURNING document_number, extracted_hts_codes, to_char(additional_duty_pct, 'FM999990.00') AS additional_duty_pct",
+          "options": {
+            "queryReplacement": "={{ [$('Extract HTS Codes and Rate Params').item.json.document_number, JSON.stringify($('Extract HTS Codes and Rate Params').item.json.extracted_hts_codes), $('Extract HTS Codes and Rate Params').item.json.additional_duty_pct] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        },
+        "alwaysOutputData": true
+      },
+      {
+        "id": "72080f95-76e9-47bc-86bc-2b2bca84b333",
+        "name": "Compute Exact PO Tariff Exposure in Postgres",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          720,
+          128
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "WITH extracted AS (SELECT DISTINCT elem AS prefix FROM jsonb_array_elements_text($1::jsonb) AS elem WHERE length(elem) IN (4, 6, 8, 10)), usitc_latest AS (SELECT r->>'hts_code' AS hts_code, regexp_replace(COALESCE(r->>'hts_code', ''), '[^0-9]', '', 'g') AS hts_digits, COALESCE(NULLIF(r->>'duty_rate_pct', ''), '0.00')::numeric(6,2) AS usitc_rate_pct FROM jsonb_array_elements($2::jsonb) AS r), baseline_snap AS (SELECT DISTINCT ON (hts_digits) hts_digits, duty_rate_pct AS snap_duty_rate_pct FROM proj10_tariff.hts_rate_snapshots WHERE hts_revision <> $3 ORDER BY hts_digits, captured_at DESC, id DESC), matched_skus AS (SELECT b.sku, b.product_name, b.hts_code, b.hts_digits, b.supplier_code, b.supplier_name, b.buyer_email, COALESCE(bs.snap_duty_rate_pct, b.baseline_duty_rate_pct)::numeric(6,2) AS baseline_rate_pct, (SELECT e.prefix FROM extracted e WHERE b.hts_digits LIKE (e.prefix || '%') ORDER BY length(e.prefix) DESC LIMIT 1) AS matched_prefix, ul.usitc_rate_pct FROM proj10_tariff.sku_bom b LEFT JOIN baseline_snap bs ON bs.hts_digits = b.hts_digits LEFT JOIN usitc_latest ul ON ul.hts_digits = b.hts_digits WHERE b.active = TRUE), calc AS (SELECT p.po_number, m.sku, m.product_name, m.hts_code, COALESCE(m.matched_prefix, m.hts_digits) AS matched_hts_prefix, p.supplier_code, p.supplier_name, p.buyer_email, p.qty_open, p.unit_cost, p.po_value::numeric(12,2) AS po_value, m.baseline_rate_pct, CASE WHEN m.matched_prefix IS NOT NULL AND $4::numeric(6,2) > 0.00 THEN (m.baseline_rate_pct + $4::numeric(6,2))::numeric(6,2) WHEN m.usitc_rate_pct IS NOT NULL AND m.usitc_rate_pct <> m.baseline_rate_pct THEN m.usitc_rate_pct::numeric(6,2) ELSE m.baseline_rate_pct END AS new_rate_pct FROM proj10_tariff.open_pos p JOIN matched_skus m ON m.sku = p.sku WHERE p.status = 'open' AND ((m.matched_prefix IS NOT NULL AND $4::numeric(6,2) > 0.00) OR (m.usitc_rate_pct IS NOT NULL AND m.usitc_rate_pct <> m.baseline_rate_pct))), priced AS (SELECT c.*, (c.new_rate_pct - c.baseline_rate_pct)::numeric(6,2) AS rate_delta_pct, ROUND((c.po_value * c.baseline_rate_pct) / 100.0, 2)::numeric(12,2) AS baseline_duty_usd, ROUND((c.po_value * c.new_rate_pct) / 100.0, 2)::numeric(12,2) AS new_duty_usd FROM calc c) SELECT po_number, sku, product_name, hts_code, matched_hts_prefix, supplier_code, supplier_name, buyer_email, qty_open, to_char(unit_cost, 'FM999999990.00') AS unit_cost, to_char(po_value, 'FM999999990.00') AS po_value, to_char(baseline_rate_pct, 'FM999990.00') AS baseline_duty_rate_pct, to_char(new_rate_pct, 'FM999990.00') AS new_duty_rate_pct, to_char(rate_delta_pct, 'FM999990.00') AS rate_delta_pct, to_char(baseline_duty_usd, 'FM999999990.00') AS baseline_duty_usd, to_char(new_duty_usd, 'FM999999990.00') AS new_duty_usd, to_char((new_duty_usd - baseline_duty_usd)::numeric(12,2), 'FM999999990.00') AS dollar_variance FROM priced WHERE (new_duty_usd - baseline_duty_usd) <> 0.00 ORDER BY po_number ASC",
+          "options": {
+            "queryReplacement": "={{ [JSON.stringify($('Extract HTS Codes and Rate Params').item.json.extracted_prefixes), JSON.stringify($('Extract HTS Codes and Rate Params').item.json.usitc_rates), $('Extract HTS Codes and Rate Params').item.json.hts_revision, $('Extract HTS Codes and Rate Params').item.json.additional_duty_pct] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        },
+        "alwaysOutputData": true
+      },
+      {
+        "id": "7edf51ed-3139-4bbd-8d54-e57d82e2d436",
+        "name": "Aggregate Per-Supplier Exposure Summary",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          944,
+          128
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "const meta = $('Extract HTS Codes and Rate Params').first().json;\nconst rows = $input.all().map((i) => i.json).filter((r) => Boolean(r && r.po_number));\nconst toCents = (v) => Math.round((Number(v) || 0) * 100);\nconst fmtCents = (c) => (c / 100).toFixed(2);\nlet grandCents = 0;\nconst supMap = {};\nfor (const r of rows) {\n  const vCents = toCents(r.dollar_variance);\n  const poCents = toCents(r.po_value);\n  grandCents += vCents;\n  const sc = String(r.supplier_code || 'UNKNOWN');\n  if (!supMap[sc]) {\n    supMap[sc] = { supplier_code: sc, supplier_name: r.supplier_name, buyer_email: r.buyer_email, po_count: 0, total_po_cents: 0, total_var_cents: 0 };\n  }\n  supMap[sc].po_count += 1;\n  supMap[sc].total_po_cents += poCents;\n  supMap[sc].total_var_cents += vCents;\n}\nconst supplierTotals = Object.values(supMap).map((s) => ({\n  supplier_code: s.supplier_code,\n  supplier_name: s.supplier_name,\n  buyer_email: s.buyer_email,\n  po_count: s.po_count,\n  total_po_value: fmtCents(s.total_po_cents),\n  total_dollar_variance: fmtCents(s.total_var_cents)\n}));\nreturn [{\n  json: {\n    ok: true,\n    document_number: meta.document_number,\n    notice_title: meta.notice_title,\n    effective_date: meta.effective_date,\n    hts_revision: meta.hts_revision,\n    source_mode: meta.source_mode,\n    extracted_hts_codes: meta.extracted_hts_codes,\n    additional_duty_pct: meta.additional_duty_pct,\n    flagged_count: rows.length,\n    total_dollar_variance: fmtCents(grandCents),\n    exposures: rows,\n    supplier_totals: supplierTotals,\n    matcher_execution_id: String($execution.id)\n  }\n}];"
+        }
+      }
+    ],
+    "connections": {
+      "When Called to Match HTS Exposure": {
+        "main": [
+          [
+            {
+              "node": "Extract HTS Codes and Rate Params",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Extract HTS Codes and Rate Params": {
+        "main": [
+          [
+            {
+              "node": "Update Notice Extracted HTS Codes",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Update Notice Extracted HTS Codes": {
+        "main": [
+          [
+            {
+              "node": "Compute Exact PO Tariff Exposure in Postgres",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Compute Exact PO Tariff Exposure in Postgres": {
+        "main": [
+          [
+            {
+              "node": "Aggregate Per-Supplier Exposure Summary",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "availableInMCP": true,
+      "errorWorkflow": "mSQeb22eXZkt16UL"
+    },
+    "staticData": null,
+    "meta": {
+      "aiBuilderAssisted": true,
+      "builderVariant": "mcp"
+    },
+    "nodeGroups": [
+      {
+        "id": "6ddbb93d-47c1-4d54-af7f-9f4c340a8d0b",
+        "name": "Extract HTS Codes and Compute Exposure",
+        "nodeIds": [
+          "63eaf439-c9b6-4f1a-ab02-d82bc650bf02",
+          "98b6817a-ff83-4ec0-9b72-1cc5916abc76",
+          "72080f95-76e9-47bc-86bc-2b2bca84b333",
+          "7edf51ed-3139-4bbd-8d54-e57d82e2d436"
+        ],
+        "description": "Extracts 4/6/8/10-digit HTS codes via regex and joins sku_bom + open_pos in exact NUMERIC(12,2) Postgres SQL."
+      }
+    ],
+    "pinData": null,
+    "versionId": "31763893-957e-4fac-9f13-8440ce8606ec",
+    "activeVersionId": "31763893-957e-4fac-9f13-8440ce8606ec",
+    "versionCounter": 2,
+    "triggerCount": 0,
+    "sourceWorkflowId": null,
+    "tags": [
+      {
+        "updatedAt": "2026-11-26T04:00:15.445Z",
+        "createdAt": "2026-11-26T04:00:15.445Z",
+        "id": "xPDPA8oc8k6z2tyT",
+        "name": "subworkflow"
+      },
+      {
+        "updatedAt": "2026-11-26T15:48:27.391Z",
+        "createdAt": "2026-11-26T15:48:27.391Z",
+        "id": "Y2yKDZFC1hZ9tUlR",
+        "name": "proj10"
+      },
+      {
+        "updatedAt": "2026-11-26T15:48:27.396Z",
+        "createdAt": "2026-11-26T15:48:27.396Z",
+        "id": "vorKBERXIRZoBwN6",
+        "name": "tariff-ledger"
+      },
+      {
+        "updatedAt": "2026-11-26T15:57:50.548Z",
+        "createdAt": "2026-11-26T15:57:50.548Z",
+        "id": "LqM9YcdVvpPkHLgU",
+        "name": "hts-matcher"
+      }
+    ],
+    "shared": [
+      {
+        "updatedAt": "2026-11-26T15:41:53.888Z",
+        "createdAt": "2026-11-26T15:41:53.888Z",
+        "role": "workflow:owner",
+        "workflowId": "K5LSCrcaxR4QPsGE",
+        "projectId": "xijPJHRZH6z7wTq3",
+        "project": {
+          "updatedAt": "2026-11-26T02:47:41.107Z",
+          "createdAt": "2026-11-26T02:19:55.645Z",
+          "id": "xijPJHRZH6z7wTq3",
+          "name": "ameer hamza <ameerhamza.ec+10@gmail.com>",
+          "type": "personal",
+          "icon": null,
+          "description": null,
+          "customTelemetryTags": [],
+          "creatorId": "8820c1ff-f529-4ec8-8c96-81b320d0ac54"
+        }
+      }
+    ],
+    "versionMetadata": {
+      "name": "Initial version",
+      "description": "Created with 5 nodes: When Called to Match HTS Exposure, Extract HTS Codes and Rate Params, Update Notice Extracted HTS Codes, Compute Exact PO Tariff Exposure in Postgres, Aggregate Per-Supplier Exposure Summary"
+    }
+  }
+]
