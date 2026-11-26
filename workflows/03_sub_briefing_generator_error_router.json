@@ -1,811 +1,754 @@
-Postgres 16 is outside the supported range and receives compatibility support only. Upgrade to Postgres 17 or newer.
-Acquiring database migration lock...
-[
-  {
-    "updatedAt": "2026-11-26T15:48:27.454Z",
-    "createdAt": "2026-11-26T15:41:52.222Z",
-    "id": "mSQeb22eXZkt16UL",
-    "name": "Generate Tariff Impact Briefs and Handle Errors",
-    "description": "Generates per-supplier Gotenberg PDF tariff-impact briefs, archives to MinIO tariff-briefs, emails buyers via Mailpit SMTP, and captures Federal Register/USITC 403/5xx failures via Error Trigger with Redis exponential backoff.",
-    "active": true,
-    "isArchived": false,
-    "nodes": [
-      {
-        "id": "54880a02-e216-4284-a435-4cce1bf1271c",
-        "name": "When Called to Generate Tariff Brief",
-        "type": "n8n-nodes-base.executeWorkflowTrigger",
-        "typeVersion": 1.3,
-        "position": [
-          0,
-          80
-        ],
-        "parameters": {
-          "inputSource": "workflowInputs",
-          "workflowInputs": {
-            "values": [
-              {
-                "name": "event_id",
-                "type": "number"
-              },
-              {
-                "name": "event_code",
-                "type": "string"
-              },
-              {
-                "name": "document_number",
-                "type": "string"
-              },
-              {
-                "name": "notice_title",
-                "type": "string"
-              },
-              {
-                "name": "effective_date",
-                "type": "string"
-              },
-              {
-                "name": "supplier_code",
-                "type": "string"
-              },
-              {
-                "name": "supplier_name",
-                "type": "string"
-              },
-              {
-                "name": "buyer_email",
-                "type": "string"
-              },
-              {
-                "name": "po_number",
-                "type": "string"
-              },
-              {
-                "name": "sku",
-                "type": "string"
-              },
-              {
-                "name": "hts_code",
-                "type": "string"
-              },
-              {
-                "name": "po_value",
-                "type": "string"
-              },
-              {
-                "name": "baseline_duty_rate_pct",
-                "type": "string"
-              },
-              {
-                "name": "new_duty_rate_pct",
-                "type": "string"
-              },
-              {
-                "name": "rate_delta_pct",
-                "type": "string"
-              },
-              {
-                "name": "baseline_duty_usd",
-                "type": "string"
-              },
-              {
-                "name": "new_duty_usd",
-                "type": "string"
-              },
-              {
-                "name": "dollar_variance",
-                "type": "string"
-              },
-              {
-                "name": "verified_by",
-                "type": "string"
-              },
-              {
-                "name": "csv_minio_key",
-                "type": "string"
-              }
-            ]
-          }
-        }
-      },
-      {
-        "id": "04835d62-e12b-457a-b8a3-b4f380ab8518",
-        "name": "Query Supplier Exposure Lines",
-        "type": "n8n-nodes-base.postgres",
-        "typeVersion": 2.8,
-        "position": [
-          272,
-          192
-        ],
-        "parameters": {
-          "operation": "executeQuery",
-          "query": "SELECT id, event_code, document_number, notice_title, to_char(effective_date, 'YYYY-MM-DD') AS effective_date, po_number, sku, hts_code, supplier_code, supplier_name, buyer_email, to_char(po_value, 'FM999999990.00') AS po_value, to_char(baseline_duty_rate_pct, 'FM999990.00') AS baseline_duty_rate_pct, to_char(new_duty_rate_pct, 'FM999990.00') AS new_duty_rate_pct, to_char(rate_delta_pct, 'FM999990.00') AS rate_delta_pct, to_char(baseline_duty_usd, 'FM999999990.00') AS baseline_duty_usd, to_char(new_duty_usd, 'FM999999990.00') AS new_duty_usd, to_char(dollar_variance, 'FM999999990.00') AS dollar_variance, status, COALESCE(chapter99_code, '') AS chapter99_code, COALESCE(verified_by, '') AS verified_by FROM proj10_tariff.exposure_events WHERE (supplier_code = $1 AND document_number = $2 AND status IN ('confirmed_applicable', 'brief_dispatched')) OR id = $3::bigint ORDER BY po_number ASC",
-          "options": {
-            "queryReplacement": "={{ [$('When Called to Generate Tariff Brief').item.json.supplier_code || '', $('When Called to Generate Tariff Brief').item.json.document_number || '', Number($('When Called to Generate Tariff Brief').item.json.event_id || 0)] }}"
-          }
-        },
-        "credentials": {
-          "postgres": {
-            "id": "cred_shared_postgres_01",
-            "name": "Shared Local Postgres"
-          }
-        },
-        "alwaysOutputData": true
-      },
-      {
-        "id": "a1651343-0242-4d5b-8ba7-1b9d0eb46131",
-        "name": "Build Supplier Tariff Brief HTML",
-        "type": "n8n-nodes-base.code",
-        "typeVersion": 2,
-        "position": [
-          496,
-          192
-        ],
-        "parameters": {
-          "mode": "runOnceForAllItems",
-          "language": "javaScript",
-          "jsCode": "const req = $('When Called to Generate Tariff Brief').first().json || {};\nconst dbRows = $('Query Supplier Exposure Lines').all().map((i) => i.json).filter((r) => Boolean(r && r.po_number));\nconst lines = dbRows.length > 0 ? dbRows : [req];\nconst generatedAt = new Date().toISOString();\nconst esc = (s) => String(s === undefined || s === null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst toCents = (v) => Math.round((Number(v) || 0) * 100);\nconst fmtCents = (c) => (c / 100).toFixed(2);\nlet totalPoCents = 0;\nlet totalBaseCents = 0;\nlet totalNewCents = 0;\nlet totalVarCents = 0;\nlet rowsHtml = '';\nfor (const r of lines) {\n  totalPoCents += toCents(r.po_value);\n  totalBaseCents += toCents(r.baseline_duty_usd);\n  totalNewCents += toCents(r.new_duty_usd);\n  totalVarCents += toCents(r.dollar_variance);\n  rowsHtml += '<tr><td>' + esc(r.po_number) + '</td><td>' + esc(r.sku) + '</td><td><code>' + esc(r.hts_code) + '</code></td><td class=\"num\">$' + esc(r.po_value) + '</td><td class=\"num\">' + esc(r.baseline_duty_rate_pct) + '%</td><td class=\"num\">' + esc(r.new_duty_rate_pct) + '%</td><td class=\"num\">$' + esc(r.baseline_duty_usd) + '</td><td class=\"num\">$' + esc(r.new_duty_usd) + '</td><td class=\"num var\">+$' + esc(r.dollar_variance) + '</td></tr>';\n}\nconst totalPoStr = fmtCents(totalPoCents);\nconst totalBaseStr = fmtCents(totalBaseCents);\nconst totalNewStr = fmtCents(totalNewCents);\nconst totalVarStr = fmtCents(totalVarCents);\nconst html = '<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>body{font-family:Arial,Helvetica,sans-serif;color:#0f172a;margin:32px;line-height:1.45;}h1{color:#1e3a8a;border-bottom:3px solid #2563eb;padding-bottom:8px;margin-bottom:6px;}.banner{background:#eff6ff;border:1px solid #bfdbfe;padding:14px;border-radius:6px;margin:14px 0;}.kpi{display:flex;gap:18px;margin:16px 0;}.card{flex:1;background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:12px;}.card h4{margin:0 0 4px 0;font-size:11px;text-transform:uppercase;color:#475569;}.card p{margin:0;font-size:18px;font-weight:bold;color:#0f172a;}.card.alert p{color:#b91c1c;}table{width:100%;border-collapse:collapse;margin-top:14px;font-size:12px;}th,td{border:1px solid #cbd5e1;padding:8px;text-align:left;}th{background:#f1f5f9;}td.num{text-align:right;font-variant-numeric:tabular-nums;}td.var{color:#b91c1c;font-weight:bold;}tfoot td{background:#f8fafc;font-weight:bold;}.footer{margin-top:24px;font-size:11px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:10px;}</style></head><body><h1>SUPPLIER TARIFF-IMPACT EXPOSURE BRIEF</h1><div class=\"banner\"><strong>Supplier:</strong> ' + esc(req.supplier_name) + ' (<code>' + esc(req.supplier_code) + '</code>)<br/><strong>Federal Register Notice:</strong> ' + esc(req.document_number) + ' &mdash; ' + esc(req.notice_title) + '<br/><strong>Effective Date:</strong> ' + esc(req.effective_date || 'Immediate') + ' | <strong>Customs Verified By:</strong> ' + esc(req.verified_by || 'customs-broker') + '<br/><strong>Generated At:</strong> ' + esc(generatedAt) + '</div><div class=\"kpi\"><div class=\"card\"><h4>Exposed Open PO Value</h4><p>$' + esc(totalPoStr) + ' USD</p></div><div class=\"card\"><h4>New Projected Duty</h4><p>$' + esc(totalNewStr) + ' USD</p></div><div class=\"card alert\"><h4>Confirmed Dollar Variance</h4><p>+$' + esc(totalVarStr) + ' USD</p></div></div><h3>Confirmed Open Purchase Order Line-Item Impact</h3><table><thead><tr><th>PO Number</th><th>SKU</th><th>10-Digit HTS</th><th>Open PO Value</th><th>Base Rate</th><th>New Rate</th><th>Base Duty</th><th>New Duty</th><th>Dollar Variance</th></tr></thead><tbody>' + rowsHtml + '</tbody><tfoot><tr><td colspan=\"3\">Supplier Confirmed Total (' + lines.length + ' PO line(s))</td><td class=\"num\">$' + esc(totalPoStr) + '</td><td colspan=\"2\"></td><td class=\"num\">$' + esc(totalBaseStr) + '</td><td class=\"num\">$' + esc(totalNewStr) + '</td><td class=\"num var\">+$' + esc(totalVarStr) + '</td></tr></tfoot></table><h3>Recommended Procurement &amp; Customs Actions</h3><ul><li>Verify shipment Incoterms and customs entry date against effective date <strong>' + esc(req.effective_date || 'TBD') + '</strong>.</li><li>Review tariff-engineering, alternate country-of-origin sourcing, or Chapter 99 exclusion eligibility before vessel departure.</li><li>Reconcile landed-cost CSV archive: <code>' + esc(req.csv_minio_key || 'N/A') + '</code> in MinIO bucket <code>tariff-briefs</code>.</li></ul><div class=\"footer\">Generated deterministically by n8n HTS Tariff-Change &amp; Federal Register Exposure Ledger ($0/mo Gotenberg Chromium PDF Engine, PostgreSQL NUMERIC(12,2)).</div></body></html>';\nconst htmlBin = await this.helpers.prepareBinaryData(Buffer.from(html, 'utf8'), 'index.html', 'text/html');\nhtmlBin.fileName = 'index.html';\nhtmlBin.fileExtension = 'html';\nhtmlBin.mimeType = 'text/html';\nreturn [{\n  json: {\n    event_id: Number(req.event_id || 0),\n    event_code: String(req.event_code || ''),\n    document_number: String(req.document_number || ''),\n    notice_title: String(req.notice_title || ''),\n    effective_date: String(req.effective_date || ''),\n    supplier_code: String(req.supplier_code || 'UNKNOWN'),\n    supplier_name: String(req.supplier_name || 'Unknown Supplier'),\n    buyer_email: String(req.buyer_email || 'buyer-metals@local.test'),\n    po_number: String(req.po_number || ''),\n    sku: String(req.sku || ''),\n    hts_code: String(req.hts_code || ''),\n    dollar_variance: String(req.dollar_variance || totalVarStr),\n    supplier_total_variance: totalVarStr,\n    line_count: lines.length,\n    csv_minio_key: String(req.csv_minio_key || ''),\n    generated_at: generatedAt\n  },\n  binary: { index_html: htmlBin }\n}];"
-        }
-      },
-      {
-        "id": "6ed80f0a-8cde-4de4-ab7e-e4597081f2fd",
-        "name": "Render Tariff Brief PDF via Gotenberg",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.5,
-        "position": [
-          720,
-          192
-        ],
-        "parameters": {
-          "method": "POST",
-          "url": "={{ ($env.SHARED_GOTENBERG_URL || 'http://gotenberg:3000') + '/forms/chromium/convert/html' }}",
-          "sendBody": true,
-          "contentType": "multipart-form-data",
-          "bodyParameters": {
-            "parameters": [
-              {
-                "parameterType": "formBinaryData",
-                "name": "files",
-                "inputDataFieldName": "index_html"
-              }
-            ]
-          },
-          "options": {
-            "timeout": 30000,
-            "response": {
-              "response": {
-                "responseFormat": "file",
-                "outputPropertyName": "pdf_data"
-              }
-            }
-          }
-        },
-        "retryOnFail": true,
-        "maxTries": 3,
-        "waitBetweenTries": 1000
-      },
-      {
-        "id": "25d3fc02-4c06-4897-aa14-a1e9409232c0",
-        "name": "Name Tariff Brief PDF Binary",
-        "type": "n8n-nodes-base.code",
-        "typeVersion": 2,
-        "position": [
-          752,
-          80
-        ],
-        "parameters": {
-          "mode": "runOnceForAllItems",
-          "language": "javaScript",
-          "jsCode": "const meta = $('Build Supplier Tariff Brief HTML').first().json;\nconst pdfBuf = await this.helpers.getBinaryDataBuffer(0, 'pdf_data');\nconst safeSup = String(meta.supplier_code || 'SUPPLIER').replace(/[^A-Za-z0-9_-]/g, '_');\nconst safeDoc = String(meta.document_number || 'NOTICE').replace(/[^A-Za-z0-9_-]/g, '_');\nconst fileName = 'tariff_brief_' + safeSup + '_' + safeDoc + '_ev' + String(meta.event_id || 0) + '.pdf';\nconst minioFolder = 'briefs/' + safeSup;\nconst pdfBin = await this.helpers.prepareBinaryData(pdfBuf, fileName, 'application/pdf');\npdfBin.fileName = fileName;\npdfBin.fileExtension = 'pdf';\npdfBin.mimeType = 'application/pdf';\nreturn [{\n  json: {\n    event_id: meta.event_id,\n    event_code: meta.event_code,\n    document_number: meta.document_number,\n    notice_title: meta.notice_title,\n    effective_date: meta.effective_date,\n    supplier_code: meta.supplier_code,\n    supplier_name: meta.supplier_name,\n    buyer_email: meta.buyer_email,\n    po_number: meta.po_number,\n    sku: meta.sku,\n    hts_code: meta.hts_code,\n    dollar_variance: meta.dollar_variance,\n    supplier_total_variance: meta.supplier_total_variance,\n    csv_minio_key: meta.csv_minio_key,\n    brief_filename: fileName,\n    minio_folder: minioFolder,\n    brief_pdf_minio_key: minioFolder + '/' + fileName,\n    pdf_size_bytes: pdfBuf.length\n  },\n  binary: { pdf_data: pdfBin }\n}];"
-        }
-      },
-      {
-        "id": "527d2627-29bd-41a4-9438-161fe85874ee",
-        "name": "Archive Tariff Brief PDF to MinIO",
-        "type": "n8n-nodes-base.s3",
-        "typeVersion": 1,
-        "position": [
-          976,
-          0
-        ],
-        "parameters": {
-          "resource": "file",
-          "operation": "upload",
-          "bucketName": "tariff-briefs",
-          "binaryData": true,
-          "binaryPropertyName": "pdf_data",
-          "additionalFields": {
-            "parentFolderKey": "={{ $('Name Tariff Brief PDF Binary').item.json.minio_folder }}"
-          }
-        },
-        "credentials": {
-          "s3": {
-            "id": "cred_shared_minio_s3_01",
-            "name": "Shared MinIO S3"
-          }
-        },
-        "retryOnFail": true,
-        "maxTries": 2,
-        "waitBetweenTries": 1000,
-        "onError": "continueRegularOutput"
-      },
-      {
-        "id": "db4c5bec-a20a-4ddb-997e-30e9694e9cc3",
-        "name": "Merge Tariff Brief PDF Binary",
-        "type": "n8n-nodes-base.merge",
-        "typeVersion": 3.2,
-        "position": [
-          1200,
-          80
-        ],
-        "parameters": {
-          "mode": "combine",
-          "combineBy": "combineByPosition"
-        }
-      },
-      {
-        "id": "ac1239f1-0536-40cd-a4fe-2ab196aeafe1",
-        "name": "Email Buyer Tariff Impact Brief",
-        "type": "n8n-nodes-base.emailSend",
-        "typeVersion": 2.1,
-        "position": [
-          1472,
-          192
-        ],
-        "parameters": {
-          "operation": "send",
-          "fromEmail": "tariff-watch@local.test",
-          "toEmail": "={{ $('Name Tariff Brief PDF Binary').item.json.buyer_email || 'buyer-metals@local.test' }}",
-          "subject": "={{ 'Tariff Impact Brief: ' + $('Name Tariff Brief PDF Binary').item.json.supplier_name + ' — +$' + $('Name Tariff Brief PDF Binary').item.json.dollar_variance + ' USD (' + $('Name Tariff Brief PDF Binary').item.json.hts_code + ')' }}",
-          "emailFormat": "html",
-          "html": "={{ '<p>Hello Supply Chain Buyer,</p><p>Customs verification has confirmed tariff applicability for <strong>' + $('Name Tariff Brief PDF Binary').item.json.supplier_name + '</strong> under Federal Register notice <code>' + $('Name Tariff Brief PDF Binary').item.json.document_number + '</code> (Effective: <strong>' + ($('Name Tariff Brief PDF Binary').item.json.effective_date || 'Immediate') + '</strong>).</p><p><strong>PO:</strong> ' + $('Name Tariff Brief PDF Binary').item.json.po_number + ' | <strong>SKU:</strong> ' + $('Name Tariff Brief PDF Binary').item.json.sku + ' | <strong>HTS:</strong> ' + $('Name Tariff Brief PDF Binary').item.json.hts_code + ' | <strong>Confirmed Dollar Variance:</strong> +$' + $('Name Tariff Brief PDF Binary').item.json.dollar_variance + ' USD</p><p>Please review the attached per-supplier Gotenberg PDF Tariff-Impact Brief (archived in MinIO <code>tariff-briefs/' + $('Name Tariff Brief PDF Binary').item.json.brief_pdf_minio_key + '</code>).</p>' }}",
-          "options": {
-            "appendAttribution": false,
-            "fileAttachments": "pdf_data"
-          }
-        },
-        "credentials": {
-          "smtp": {
-            "id": "cred_shared_smtp_01",
-            "name": "Shared Mailpit SMTP"
-          }
-        },
-        "retryOnFail": true,
-        "maxTries": 2,
-        "waitBetweenTries": 1000,
-        "webhookId": "1f033bb9-5054-44e5-964f-adf115981eec"
-      },
-      {
-        "id": "834dc3d8-0948-4bbd-8c23-d0c83ba3a1c3",
-        "name": "Mark Brief Dispatched in Postgres",
-        "type": "n8n-nodes-base.postgres",
-        "typeVersion": 2.8,
-        "position": [
-          1696,
-          192
-        ],
-        "parameters": {
-          "operation": "executeQuery",
-          "query": "UPDATE proj10_tariff.exposure_events SET brief_pdf_minio_key = $2, buyer_email_sent = TRUE, status = 'brief_dispatched', updated_at = NOW() WHERE id = $1::bigint RETURNING id, event_code, status, brief_pdf_minio_key, buyer_email_sent",
-          "options": {
-            "queryReplacement": "={{ [$('Name Tariff Brief PDF Binary').item.json.event_id, $('Name Tariff Brief PDF Binary').item.json.brief_pdf_minio_key] }}"
-          }
-        },
-        "credentials": {
-          "postgres": {
-            "id": "cred_shared_postgres_01",
-            "name": "Shared Local Postgres"
-          }
-        }
-      },
-      {
-        "id": "b9a1a79a-b9a6-43a6-880d-6d59fbe8b40d",
-        "name": "Notify Sink Tariff Brief Dispatched",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.5,
-        "position": [
-          1920,
-          192
-        ],
-        "parameters": {
-          "method": "POST",
-          "url": "={{ ($env.SHARED_MOCK_SINK_URL || 'http://mock-sink:8091') + '/webhook/p10' }}",
-          "sendBody": true,
-          "contentType": "json",
-          "specifyBody": "json",
-          "jsonBody": "={{ JSON.stringify({ event: 'tariff_brief_dispatched', project: 'proj10_tariff', event_id: $('Mark Brief Dispatched in Postgres').item.json.id, event_code: $('Mark Brief Dispatched in Postgres').item.json.event_code, supplier_code: $('Name Tariff Brief PDF Binary').item.json.supplier_code, supplier_name: $('Name Tariff Brief PDF Binary').item.json.supplier_name, po_number: $('Name Tariff Brief PDF Binary').item.json.po_number, hts_code: $('Name Tariff Brief PDF Binary').item.json.hts_code, dollar_variance: $('Name Tariff Brief PDF Binary').item.json.dollar_variance, brief_pdf_minio_key: $('Name Tariff Brief PDF Binary').item.json.brief_pdf_minio_key, pdf_size_bytes: $('Name Tariff Brief PDF Binary').item.json.pdf_size_bytes, buyer_email: $('Name Tariff Brief PDF Binary').item.json.buyer_email, buyer_email_sent: true, brief_execution_id: String($execution.id), timestamp: $now.toISO() }) }}",
-          "options": {
-            "timeout": 8000
-          }
-        },
-        "retryOnFail": true,
-        "maxTries": 2,
-        "waitBetweenTries": 1000,
-        "onError": "continueRegularOutput"
-      },
-      {
-        "id": "4df8f545-0413-4513-bd23-e8c5752215c4",
-        "name": "Return Tariff Brief Result",
-        "type": "n8n-nodes-base.set",
-        "typeVersion": 3.4,
-        "position": [
-          2144,
-          192
-        ],
-        "parameters": {
-          "mode": "manual",
-          "includeOtherFields": false,
-          "assignments": {
-            "assignments": [
-              {
-                "id": "ok",
-                "name": "ok",
-                "value": "={{ true }}",
-                "type": "boolean"
-              },
-              {
-                "id": "eid",
-                "name": "event_id",
-                "value": "={{ $('Mark Brief Dispatched in Postgres').item.json.id }}",
-                "type": "number"
-              },
-              {
-                "id": "ecode",
-                "name": "event_code",
-                "value": "={{ $('Mark Brief Dispatched in Postgres').item.json.event_code }}",
-                "type": "string"
-              },
-              {
-                "id": "st",
-                "name": "status",
-                "value": "brief_dispatched",
-                "type": "string"
-              },
-              {
-                "id": "pkey",
-                "name": "brief_pdf_minio_key",
-                "value": "={{ $('Name Tariff Brief PDF Binary').item.json.brief_pdf_minio_key }}",
-                "type": "string"
-              },
-              {
-                "id": "psize",
-                "name": "pdf_size_bytes",
-                "value": "={{ $('Name Tariff Brief PDF Binary').item.json.pdf_size_bytes }}",
-                "type": "number"
-              },
-              {
-                "id": "email",
-                "name": "buyer_email",
-                "value": "={{ $('Name Tariff Brief PDF Binary').item.json.buyer_email }}",
-                "type": "string"
-              },
-              {
-                "id": "sent",
-                "name": "buyer_email_sent",
-                "value": "={{ true }}",
-                "type": "boolean"
-              },
-              {
-                "id": "bex",
-                "name": "brief_execution_id",
-                "value": "={{ String($execution.id) }}",
-                "type": "string"
-              }
-            ]
-          }
-        }
-      },
-      {
-        "id": "2f4f6a9c-d03e-4f62-89d5-9b54c5948781",
-        "name": "Capture Upstream Tariff Error",
-        "type": "n8n-nodes-base.errorTrigger",
-        "typeVersion": 1,
-        "position": [
-          0,
-          304
-        ],
-        "parameters": {}
-      },
-      {
-        "id": "43a0dec8-992a-45aa-a63c-8f4385a5a764",
-        "name": "Classify Upstream Tariff Error",
-        "type": "n8n-nodes-base.set",
-        "typeVersion": 3.4,
-        "position": [
-          272,
-          416
-        ],
-        "parameters": {
-          "mode": "manual",
-          "includeOtherFields": false,
-          "assignments": {
-            "assignments": [
-              {
-                "id": "info",
-                "name": "err",
-                "type": "object",
-                "value": "={{ (() => { const execObj = $('Capture Upstream Tariff Error').item.json.execution || {}; const wfObj = $('Capture Upstream Tariff Error').item.json.workflow || {}; const msg = String(execObj.error?.message || 'Unhandled tariff pipeline failure'); const codeMatch = msg.match(/UPSTREAM_HTTP_(\\d{3})/i) || msg.match(/HTTP\\s+(\\d{3})/i); const httpStatus = codeMatch ? Number(codeMatch[1]) : 500; const lower = msg.toLowerCase(); const sourceApi = lower.includes('federal_register') || lower.includes('fedreg') ? 'federal_register' : (lower.includes('usitc') ? 'usitc' : 'tariff_pipeline'); return { http_status: httpStatus, source_api: sourceApi, redis_backoff_key: 'p10:backoff:' + sourceApi, failed_workflow_id: String(wfObj.id || ''), failed_workflow_name: String(wfObj.name || ''), failed_execution_id: String(execObj.id || ''), failed_node: String(execObj.lastNodeExecuted || 'unknown'), error_message: msg }; })() }}"
-              }
-            ]
-          }
-        }
-      },
-      {
-        "id": "c25f5edb-662b-4b2b-b7b6-5cc536c074f0",
-        "name": "Increment Redis Backoff Counter",
-        "type": "n8n-nodes-base.redis",
-        "typeVersion": 1,
-        "position": [
-          496,
-          416
-        ],
-        "parameters": {
-          "operation": "incr",
-          "key": "={{ $('Classify Upstream Tariff Error').item.json.err.redis_backoff_key }}",
-          "expire": true,
-          "ttl": 3600
-        },
-        "credentials": {
-          "redis": {
-            "id": "cred_shared_redis_01",
-            "name": "Shared Local Redis"
-          }
-        },
-        "onError": "continueRegularOutput"
-      },
-      {
-        "id": "07a7f81f-be0e-43b9-80b5-e6824003ab48",
-        "name": "Compute Exponential Backoff",
-        "type": "n8n-nodes-base.set",
-        "typeVersion": 3.4,
-        "position": [
-          720,
-          416
-        ],
-        "parameters": {
-          "mode": "manual",
-          "includeOtherFields": false,
-          "assignments": {
-            "assignments": [
-              {
-                "id": "attempt",
-                "name": "retry_attempt",
-                "type": "number",
-                "value": "={{ Math.max(1, Number(Object.values($json)[0]) || 1) }}"
-              },
-              {
-                "id": "delay",
-                "name": "backoff_seconds",
-                "type": "number",
-                "value": "={{ Math.min(3600, 60 * Math.pow(2, Math.max(1, Number(Object.values($json)[0]) || 1) - 1)) }}"
-              },
-              {
-                "id": "ecode",
-                "name": "error_code",
-                "type": "string",
-                "value": "={{ 'ERR-P10-' + String($('Classify Upstream Tariff Error').item.json.err.http_status) + '-' + String($('Classify Upstream Tariff Error').item.json.err.failed_execution_id || '0') + '-' + String($execution.id) }}"
-              }
-            ]
-          }
-        }
-      },
-      {
-        "id": "c6352bce-2dab-4384-860f-c08445d285ad",
-        "name": "Log Upstream Error to Postgres",
-        "type": "n8n-nodes-base.postgres",
-        "typeVersion": 2.8,
-        "position": [
-          944,
-          416
-        ],
-        "parameters": {
-          "operation": "executeQuery",
-          "query": "INSERT INTO proj10_tariff.upstream_error_log (error_code, source_api, http_status, backoff_seconds, retry_attempt, failed_workflow_name, failed_execution_id, failed_node, error_message, metadata) VALUES ($1, $2, $3::integer, $4::integer, $5::integer, $6, $7, $8, $9, $10::jsonb) ON CONFLICT (error_code) DO NOTHING RETURNING id, error_code, source_api, http_status, backoff_seconds, retry_attempt, created_at",
-          "options": {
-            "queryReplacement": "={{ [$('Compute Exponential Backoff').item.json.error_code, $('Classify Upstream Tariff Error').item.json.err.source_api, $('Classify Upstream Tariff Error').item.json.err.http_status, $('Compute Exponential Backoff').item.json.backoff_seconds, $('Compute Exponential Backoff').item.json.retry_attempt, $('Classify Upstream Tariff Error').item.json.err.failed_workflow_name, $('Classify Upstream Tariff Error').item.json.err.failed_execution_id, $('Classify Upstream Tariff Error').item.json.err.failed_node, $('Classify Upstream Tariff Error').item.json.err.error_message, JSON.stringify({ redis_backoff_key: $('Classify Upstream Tariff Error').item.json.err.redis_backoff_key, snapshots_protected: true, error_trigger_execution_id: String($execution.id) })] }}"
-          }
-        },
-        "credentials": {
-          "postgres": {
-            "id": "cred_shared_postgres_01",
-            "name": "Shared Local Postgres"
-          }
-        },
-        "onError": "continueRegularOutput"
-      },
-      {
-        "id": "246e7da6-4ff8-4e3e-9df5-561e50ce0f75",
-        "name": "Notify Sink Upstream Error Backoff",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.5,
-        "position": [
-          1168,
-          416
-        ],
-        "parameters": {
-          "method": "POST",
-          "url": "={{ ($env.SHARED_MOCK_SINK_URL || 'http://mock-sink:8091') + '/webhook/p10' }}",
-          "sendBody": true,
-          "contentType": "json",
-          "specifyBody": "json",
-          "jsonBody": "={{ JSON.stringify({ event: 'tariff_upstream_error_backoff', project: 'proj10_tariff', error_log_id: $('Log Upstream Error to Postgres').item.json.id || null, error_code: $('Compute Exponential Backoff').item.json.error_code, source_api: $('Classify Upstream Tariff Error').item.json.err.source_api, http_status: $('Classify Upstream Tariff Error').item.json.err.http_status, retry_attempt: $('Compute Exponential Backoff').item.json.retry_attempt, backoff_seconds: $('Compute Exponential Backoff').item.json.backoff_seconds, failed_workflow_name: $('Classify Upstream Tariff Error').item.json.err.failed_workflow_name, failed_execution_id: $('Classify Upstream Tariff Error').item.json.err.failed_execution_id, failed_node: $('Classify Upstream Tariff Error').item.json.err.failed_node, error_message: $('Classify Upstream Tariff Error').item.json.err.error_message, snapshots_protected: true, error_trigger_execution_id: String($execution.id), timestamp: $now.toISO() }) }}",
-          "options": {
-            "timeout": 6000
-          }
-        },
-        "onError": "continueRegularOutput"
-      }
-    ],
-    "connections": {
-      "When Called to Generate Tariff Brief": {
-        "main": [
-          [
+{
+  "name": "[Import Tariff Tracker] 4. Tariff Brief PDF & Error Router",
+  "description": "Generates per-supplier Gotenberg PDF tariff-impact briefs, archives to MinIO tariff-briefs, emails buyers via Mailpit SMTP, and captures Federal Register/USITC 403/5xx failures via Error Trigger with Redis exponential backoff.",
+  "active": false,
+  "nodes": [
+    {
+      "id": "54880a02-e216-4284-a435-4cce1bf1271c",
+      "name": "When Called to Generate Tariff Brief",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        80
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
             {
-              "node": "Query Supplier Exposure Lines",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Query Supplier Exposure Lines": {
-        "main": [
-          [
-            {
-              "node": "Build Supplier Tariff Brief HTML",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Build Supplier Tariff Brief HTML": {
-        "main": [
-          [
-            {
-              "node": "Render Tariff Brief PDF via Gotenberg",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Render Tariff Brief PDF via Gotenberg": {
-        "main": [
-          [
-            {
-              "node": "Name Tariff Brief PDF Binary",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Name Tariff Brief PDF Binary": {
-        "main": [
-          [
-            {
-              "node": "Archive Tariff Brief PDF to MinIO",
-              "type": "main",
-              "index": 0
+              "name": "event_id",
+              "type": "number"
             },
             {
-              "node": "Merge Tariff Brief PDF Binary",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Archive Tariff Brief PDF to MinIO": {
-        "main": [
-          [
+              "name": "event_code",
+              "type": "string"
+            },
             {
-              "node": "Merge Tariff Brief PDF Binary",
-              "type": "main",
-              "index": 1
-            }
-          ]
-        ]
-      },
-      "Merge Tariff Brief PDF Binary": {
-        "main": [
-          [
+              "name": "document_number",
+              "type": "string"
+            },
             {
-              "node": "Email Buyer Tariff Impact Brief",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Email Buyer Tariff Impact Brief": {
-        "main": [
-          [
+              "name": "notice_title",
+              "type": "string"
+            },
             {
-              "node": "Mark Brief Dispatched in Postgres",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Mark Brief Dispatched in Postgres": {
-        "main": [
-          [
+              "name": "effective_date",
+              "type": "string"
+            },
             {
-              "node": "Notify Sink Tariff Brief Dispatched",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Notify Sink Tariff Brief Dispatched": {
-        "main": [
-          [
+              "name": "supplier_code",
+              "type": "string"
+            },
             {
-              "node": "Return Tariff Brief Result",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Capture Upstream Tariff Error": {
-        "main": [
-          [
+              "name": "supplier_name",
+              "type": "string"
+            },
             {
-              "node": "Classify Upstream Tariff Error",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Classify Upstream Tariff Error": {
-        "main": [
-          [
+              "name": "buyer_email",
+              "type": "string"
+            },
             {
-              "node": "Increment Redis Backoff Counter",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Increment Redis Backoff Counter": {
-        "main": [
-          [
+              "name": "po_number",
+              "type": "string"
+            },
             {
-              "node": "Compute Exponential Backoff",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Compute Exponential Backoff": {
-        "main": [
-          [
+              "name": "sku",
+              "type": "string"
+            },
             {
-              "node": "Log Upstream Error to Postgres",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Log Upstream Error to Postgres": {
-        "main": [
-          [
+              "name": "hts_code",
+              "type": "string"
+            },
             {
-              "node": "Notify Sink Upstream Error Backoff",
-              "type": "main",
-              "index": 0
+              "name": "po_value",
+              "type": "string"
+            },
+            {
+              "name": "baseline_duty_rate_pct",
+              "type": "string"
+            },
+            {
+              "name": "new_duty_rate_pct",
+              "type": "string"
+            },
+            {
+              "name": "rate_delta_pct",
+              "type": "string"
+            },
+            {
+              "name": "baseline_duty_usd",
+              "type": "string"
+            },
+            {
+              "name": "new_duty_usd",
+              "type": "string"
+            },
+            {
+              "name": "dollar_variance",
+              "type": "string"
+            },
+            {
+              "name": "verified_by",
+              "type": "string"
+            },
+            {
+              "name": "csv_minio_key",
+              "type": "string"
             }
           ]
-        ]
-      }
-    },
-    "settings": {
-      "executionOrder": "v1",
-      "availableInMCP": true
-    },
-    "staticData": null,
-    "meta": {
-      "aiBuilderAssisted": true,
-      "builderVariant": "mcp"
-    },
-    "nodeGroups": [
-      {
-        "id": "1274e892-64aa-4966-8f6b-6dd4735ecaa2",
-        "name": "Build and Render Tariff Brief PDF",
-        "nodeIds": [
-          "04835d62-e12b-457a-b8a3-b4f380ab8518",
-          "a1651343-0242-4d5b-8ba7-1b9d0eb46131",
-          "6ed80f0a-8cde-4de4-ab7e-e4597081f2fd"
-        ],
-        "description": "Queries supplier confirmed exposures, builds executive HTML brief, and renders PDF via Gotenberg."
-      },
-      {
-        "id": "9b2695d0-8d1c-4a4e-989b-a05a57d6ed90",
-        "name": "Deliver Brief and Record Audit",
-        "nodeIds": [
-          "ac1239f1-0536-40cd-a4fe-2ab196aeafe1",
-          "834dc3d8-0948-4bbd-8c23-d0c83ba3a1c3",
-          "b9a1a79a-b9a6-43a6-880d-6d59fbe8b40d",
-          "4df8f545-0413-4513-bd23-e8c5752215c4"
-        ],
-        "description": "Emails Gotenberg PDF brief to buyer via Mailpit SMTP, updates exposure_events, and notifies sink."
-      },
-      {
-        "id": "6df0d15d-d995-409e-b471-8f747c299f99",
-        "name": "Handle Upstream 403/5xx Backoff",
-        "nodeIds": [
-          "43a0dec8-992a-45aa-a63c-8f4385a5a764",
-          "c25f5edb-662b-4b2b-b7b6-5cc536c074f0",
-          "07a7f81f-be0e-43b9-80b5-e6824003ab48",
-          "c6352bce-2dab-4384-860f-c08445d285ad",
-          "246e7da6-4ff8-4e3e-9df5-561e50ce0f75"
-        ],
-        "description": "Tracks Redis exponential backoff, logs upstream 403/5xx audit row without touching snapshots, and alerts sink."
-      }
-    ],
-    "pinData": null,
-    "versionId": "cf4d3bc2-8a5e-4ef9-aad2-ca07785997ae",
-    "activeVersionId": "cf4d3bc2-8a5e-4ef9-aad2-ca07785997ae",
-    "versionCounter": 1,
-    "triggerCount": 0,
-    "sourceWorkflowId": null,
-    "tags": [
-      {
-        "updatedAt": "2026-11-26T04:00:15.445Z",
-        "createdAt": "2026-11-26T04:00:15.445Z",
-        "id": "xPDPA8oc8k6z2tyT",
-        "name": "subworkflow"
-      },
-      {
-        "updatedAt": "2026-11-26T04:00:15.455Z",
-        "createdAt": "2026-11-26T04:00:15.455Z",
-        "id": "ngGNfpKnGbC2stWo",
-        "name": "error-handler"
-      },
-      {
-        "updatedAt": "2026-11-26T15:48:27.391Z",
-        "createdAt": "2026-11-26T15:48:27.391Z",
-        "id": "Y2yKDZFC1hZ9tUlR",
-        "name": "proj10"
-      },
-      {
-        "updatedAt": "2026-11-26T15:48:27.396Z",
-        "createdAt": "2026-11-26T15:48:27.396Z",
-        "id": "vorKBERXIRZoBwN6",
-        "name": "tariff-ledger"
-      }
-    ],
-    "shared": [
-      {
-        "updatedAt": "2026-11-26T15:41:52.222Z",
-        "createdAt": "2026-11-26T15:41:52.222Z",
-        "role": "workflow:owner",
-        "workflowId": "mSQeb22eXZkt16UL",
-        "projectId": "xijPJHRZH6z7wTq3",
-        "project": {
-          "updatedAt": "2026-11-26T02:47:41.107Z",
-          "createdAt": "2026-11-26T02:19:55.645Z",
-          "id": "xijPJHRZH6z7wTq3",
-          "name": "ameer hamza <ameerhamza.ec+10@gmail.com>",
-          "type": "personal",
-          "icon": null,
-          "description": null,
-          "customTelemetryTags": [],
-          "creatorId": "8820c1ff-f529-4ec8-8c96-81b320d0ac54"
         }
       }
-    ],
-    "versionMetadata": {
-      "name": "Initial version",
-      "description": "Created with 17 nodes: When Called to Generate Tariff Brief, Query Supplier Exposure Lines, Build Supplier Tariff Brief HTML, Render Tariff Brief PDF via Gotenberg, Name Tariff Brief PDF Binary and 12 more"
+    },
+    {
+      "id": "04835d62-e12b-457a-b8a3-b4f380ab8518",
+      "name": "Query Supplier Exposure Lines",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        272,
+        192
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, event_code, document_number, notice_title, to_char(effective_date, 'YYYY-MM-DD') AS effective_date, po_number, sku, hts_code, supplier_code, supplier_name, buyer_email, to_char(po_value, 'FM999999990.00') AS po_value, to_char(baseline_duty_rate_pct, 'FM999990.00') AS baseline_duty_rate_pct, to_char(new_duty_rate_pct, 'FM999990.00') AS new_duty_rate_pct, to_char(rate_delta_pct, 'FM999990.00') AS rate_delta_pct, to_char(baseline_duty_usd, 'FM999999990.00') AS baseline_duty_usd, to_char(new_duty_usd, 'FM999999990.00') AS new_duty_usd, to_char(dollar_variance, 'FM999999990.00') AS dollar_variance, status, COALESCE(chapter99_code, '') AS chapter99_code, COALESCE(verified_by, '') AS verified_by FROM proj10_tariff.exposure_events WHERE (supplier_code = $1 AND document_number = $2 AND status IN ('confirmed_applicable', 'brief_dispatched')) OR id = $3::bigint ORDER BY po_number ASC",
+        "options": {
+          "queryReplacement": "={{ [$('When Called to Generate Tariff Brief').item.json.supplier_code || '', $('When Called to Generate Tariff Brief').item.json.document_number || '', Number($('When Called to Generate Tariff Brief').item.json.event_id || 0)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "Postgres"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "a1651343-0242-4d5b-8ba7-1b9d0eb46131",
+      "name": "Build Supplier Tariff Brief HTML",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        496,
+        192
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const req = $('When Called to Generate Tariff Brief').first().json || {};\nconst dbRows = $('Query Supplier Exposure Lines').all().map((i) => i.json).filter((r) => Boolean(r && r.po_number));\nconst lines = dbRows.length > 0 ? dbRows : [req];\nconst generatedAt = new Date().toISOString();\nconst esc = (s) => String(s === undefined || s === null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst toCents = (v) => Math.round((Number(v) || 0) * 100);\nconst fmtCents = (c) => (c / 100).toFixed(2);\nlet totalPoCents = 0;\nlet totalBaseCents = 0;\nlet totalNewCents = 0;\nlet totalVarCents = 0;\nlet rowsHtml = '';\nfor (const r of lines) {\n  totalPoCents += toCents(r.po_value);\n  totalBaseCents += toCents(r.baseline_duty_usd);\n  totalNewCents += toCents(r.new_duty_usd);\n  totalVarCents += toCents(r.dollar_variance);\n  rowsHtml += '<tr><td>' + esc(r.po_number) + '</td><td>' + esc(r.sku) + '</td><td><code>' + esc(r.hts_code) + '</code></td><td class=\"num\">$' + esc(r.po_value) + '</td><td class=\"num\">' + esc(r.baseline_duty_rate_pct) + '%</td><td class=\"num\">' + esc(r.new_duty_rate_pct) + '%</td><td class=\"num\">$' + esc(r.baseline_duty_usd) + '</td><td class=\"num\">$' + esc(r.new_duty_usd) + '</td><td class=\"num var\">+$' + esc(r.dollar_variance) + '</td></tr>';\n}\nconst totalPoStr = fmtCents(totalPoCents);\nconst totalBaseStr = fmtCents(totalBaseCents);\nconst totalNewStr = fmtCents(totalNewCents);\nconst totalVarStr = fmtCents(totalVarCents);\nconst html = '<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>body{font-family:Arial,Helvetica,sans-serif;color:#0f172a;margin:32px;line-height:1.45;}h1{color:#1e3a8a;border-bottom:3px solid #2563eb;padding-bottom:8px;margin-bottom:6px;}.banner{background:#eff6ff;border:1px solid #bfdbfe;padding:14px;border-radius:6px;margin:14px 0;}.kpi{display:flex;gap:18px;margin:16px 0;}.card{flex:1;background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:12px;}.card h4{margin:0 0 4px 0;font-size:11px;text-transform:uppercase;color:#475569;}.card p{margin:0;font-size:18px;font-weight:bold;color:#0f172a;}.card.alert p{color:#b91c1c;}table{width:100%;border-collapse:collapse;margin-top:14px;font-size:12px;}th,td{border:1px solid #cbd5e1;padding:8px;text-align:left;}th{background:#f1f5f9;}td.num{text-align:right;font-variant-numeric:tabular-nums;}td.var{color:#b91c1c;font-weight:bold;}tfoot td{background:#f8fafc;font-weight:bold;}.footer{margin-top:24px;font-size:11px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:10px;}</style></head><body><h1>SUPPLIER TARIFF-IMPACT EXPOSURE BRIEF</h1><div class=\"banner\"><strong>Supplier:</strong> ' + esc(req.supplier_name) + ' (<code>' + esc(req.supplier_code) + '</code>)<br/><strong>Federal Register Notice:</strong> ' + esc(req.document_number) + ' &mdash; ' + esc(req.notice_title) + '<br/><strong>Effective Date:</strong> ' + esc(req.effective_date || 'Immediate') + ' | <strong>Customs Verified By:</strong> ' + esc(req.verified_by || 'customs-broker') + '<br/><strong>Generated At:</strong> ' + esc(generatedAt) + '</div><div class=\"kpi\"><div class=\"card\"><h4>Exposed Open PO Value</h4><p>$' + esc(totalPoStr) + ' USD</p></div><div class=\"card\"><h4>New Projected Duty</h4><p>$' + esc(totalNewStr) + ' USD</p></div><div class=\"card alert\"><h4>Confirmed Dollar Variance</h4><p>+$' + esc(totalVarStr) + ' USD</p></div></div><h3>Confirmed Open Purchase Order Line-Item Impact</h3><table><thead><tr><th>PO Number</th><th>SKU</th><th>10-Digit HTS</th><th>Open PO Value</th><th>Base Rate</th><th>New Rate</th><th>Base Duty</th><th>New Duty</th><th>Dollar Variance</th></tr></thead><tbody>' + rowsHtml + '</tbody><tfoot><tr><td colspan=\"3\">Supplier Confirmed Total (' + lines.length + ' PO line(s))</td><td class=\"num\">$' + esc(totalPoStr) + '</td><td colspan=\"2\"></td><td class=\"num\">$' + esc(totalBaseStr) + '</td><td class=\"num\">$' + esc(totalNewStr) + '</td><td class=\"num var\">+$' + esc(totalVarStr) + '</td></tr></tfoot></table><h3>Recommended Procurement &amp; Customs Actions</h3><ul><li>Verify shipment Incoterms and customs entry date against effective date <strong>' + esc(req.effective_date || 'TBD') + '</strong>.</li><li>Review tariff-engineering, alternate country-of-origin sourcing, or Chapter 99 exclusion eligibility before vessel departure.</li><li>Reconcile landed-cost CSV archive: <code>' + esc(req.csv_minio_key || 'N/A') + '</code> in MinIO bucket <code>tariff-briefs</code>.</li></ul><div class=\"footer\">Generated deterministically by n8n HTS Tariff-Change &amp; Federal Register Exposure Ledger ($0/mo Gotenberg Chromium PDF Engine, PostgreSQL NUMERIC(12,2)).</div></body></html>';\nconst htmlBin = await this.helpers.prepareBinaryData(Buffer.from(html, 'utf8'), 'index.html', 'text/html');\nhtmlBin.fileName = 'index.html';\nhtmlBin.fileExtension = 'html';\nhtmlBin.mimeType = 'text/html';\nreturn [{\n  json: {\n    event_id: Number(req.event_id || 0),\n    event_code: String(req.event_code || ''),\n    document_number: String(req.document_number || ''),\n    notice_title: String(req.notice_title || ''),\n    effective_date: String(req.effective_date || ''),\n    supplier_code: String(req.supplier_code || 'UNKNOWN'),\n    supplier_name: String(req.supplier_name || 'Unknown Supplier'),\n    buyer_email: String(req.buyer_email || 'buyer-metals@local.test'),\n    po_number: String(req.po_number || ''),\n    sku: String(req.sku || ''),\n    hts_code: String(req.hts_code || ''),\n    dollar_variance: String(req.dollar_variance || totalVarStr),\n    supplier_total_variance: totalVarStr,\n    line_count: lines.length,\n    csv_minio_key: String(req.csv_minio_key || ''),\n    generated_at: generatedAt\n  },\n  binary: { index_html: htmlBin }\n}];"
+      }
+    },
+    {
+      "id": "6ed80f0a-8cde-4de4-ab7e-e4597081f2fd",
+      "name": "Render Tariff Brief PDF via Gotenberg",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        720,
+        192
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SHARED_GOTENBERG_URL || 'http://gotenberg:3000') + '/forms/chromium/convert/html' }}",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "files",
+              "inputDataFieldName": "index_html"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "pdf_data"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "id": "25d3fc02-4c06-4897-aa14-a1e9409232c0",
+      "name": "Name Tariff Brief PDF Binary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        752,
+        80
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const meta = $('Build Supplier Tariff Brief HTML').first().json;\nconst pdfBuf = await this.helpers.getBinaryDataBuffer(0, 'pdf_data');\nconst safeSup = String(meta.supplier_code || 'SUPPLIER').replace(/[^A-Za-z0-9_-]/g, '_');\nconst safeDoc = String(meta.document_number || 'NOTICE').replace(/[^A-Za-z0-9_-]/g, '_');\nconst fileName = 'tariff_brief_' + safeSup + '_' + safeDoc + '_ev' + String(meta.event_id || 0) + '.pdf';\nconst minioFolder = 'briefs/' + safeSup;\nconst pdfBin = await this.helpers.prepareBinaryData(pdfBuf, fileName, 'application/pdf');\npdfBin.fileName = fileName;\npdfBin.fileExtension = 'pdf';\npdfBin.mimeType = 'application/pdf';\nreturn [{\n  json: {\n    event_id: meta.event_id,\n    event_code: meta.event_code,\n    document_number: meta.document_number,\n    notice_title: meta.notice_title,\n    effective_date: meta.effective_date,\n    supplier_code: meta.supplier_code,\n    supplier_name: meta.supplier_name,\n    buyer_email: meta.buyer_email,\n    po_number: meta.po_number,\n    sku: meta.sku,\n    hts_code: meta.hts_code,\n    dollar_variance: meta.dollar_variance,\n    supplier_total_variance: meta.supplier_total_variance,\n    csv_minio_key: meta.csv_minio_key,\n    brief_filename: fileName,\n    minio_folder: minioFolder,\n    brief_pdf_minio_key: minioFolder + '/' + fileName,\n    pdf_size_bytes: pdfBuf.length\n  },\n  binary: { pdf_data: pdfBin }\n}];"
+      }
+    },
+    {
+      "id": "527d2627-29bd-41a4-9438-161fe85874ee",
+      "name": "Archive Tariff Brief PDF to MinIO",
+      "type": "n8n-nodes-base.s3",
+      "typeVersion": 1,
+      "position": [
+        976,
+        0
+      ],
+      "parameters": {
+        "resource": "file",
+        "operation": "upload",
+        "bucketName": "tariff-briefs",
+        "binaryData": true,
+        "binaryPropertyName": "pdf_data",
+        "additionalFields": {
+          "parentFolderKey": "={{ $('Name Tariff Brief PDF Binary').item.json.minio_folder }}"
+        }
+      },
+      "credentials": {
+        "s3": {
+          "name": "MinIO S3"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "db4c5bec-a20a-4ddb-997e-30e9694e9cc3",
+      "name": "Merge Tariff Brief PDF Binary",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1200,
+        80
+      ],
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition"
+      }
+    },
+    {
+      "id": "ac1239f1-0536-40cd-a4fe-2ab196aeafe1",
+      "name": "Email Buyer Tariff Impact Brief",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1472,
+        192
+      ],
+      "parameters": {
+        "operation": "send",
+        "fromEmail": "tariff-watch@local.test",
+        "toEmail": "={{ $('Name Tariff Brief PDF Binary').item.json.buyer_email || 'buyer-metals@local.test' }}",
+        "subject": "={{ 'Tariff Impact Brief: ' + $('Name Tariff Brief PDF Binary').item.json.supplier_name + ' — +$' + $('Name Tariff Brief PDF Binary').item.json.dollar_variance + ' USD (' + $('Name Tariff Brief PDF Binary').item.json.hts_code + ')' }}",
+        "emailFormat": "html",
+        "html": "={{ '<p>Hello Supply Chain Buyer,</p><p>Customs verification has confirmed tariff applicability for <strong>' + $('Name Tariff Brief PDF Binary').item.json.supplier_name + '</strong> under Federal Register notice <code>' + $('Name Tariff Brief PDF Binary').item.json.document_number + '</code> (Effective: <strong>' + ($('Name Tariff Brief PDF Binary').item.json.effective_date || 'Immediate') + '</strong>).</p><p><strong>PO:</strong> ' + $('Name Tariff Brief PDF Binary').item.json.po_number + ' | <strong>SKU:</strong> ' + $('Name Tariff Brief PDF Binary').item.json.sku + ' | <strong>HTS:</strong> ' + $('Name Tariff Brief PDF Binary').item.json.hts_code + ' | <strong>Confirmed Dollar Variance:</strong> +$' + $('Name Tariff Brief PDF Binary').item.json.dollar_variance + ' USD</p><p>Please review the attached per-supplier Gotenberg PDF Tariff-Impact Brief (archived in MinIO <code>tariff-briefs/' + $('Name Tariff Brief PDF Binary').item.json.brief_pdf_minio_key + '</code>).</p>' }}",
+        "options": {
+          "appendAttribution": false,
+          "fileAttachments": "pdf_data"
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "name": "SMTP"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "webhookId": "1f033bb9-5054-44e5-964f-adf115981eec"
+    },
+    {
+      "id": "834dc3d8-0948-4bbd-8c23-d0c83ba3a1c3",
+      "name": "Mark Brief Dispatched in Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1696,
+        192
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE proj10_tariff.exposure_events SET brief_pdf_minio_key = $2, buyer_email_sent = TRUE, status = 'brief_dispatched', updated_at = NOW() WHERE id = $1::bigint RETURNING id, event_code, status, brief_pdf_minio_key, buyer_email_sent",
+        "options": {
+          "queryReplacement": "={{ [$('Name Tariff Brief PDF Binary').item.json.event_id, $('Name Tariff Brief PDF Binary').item.json.brief_pdf_minio_key] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "Postgres"
+        }
+      }
+    },
+    {
+      "id": "b9a1a79a-b9a6-43a6-880d-6d59fbe8b40d",
+      "name": "Notify Sink Tariff Brief Dispatched",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1920,
+        192
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SHARED_MOCK_SINK_URL || 'http://mock-sink:8091') + '/webhook/p10' }}",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event: 'tariff_brief_dispatched', project: 'proj10_tariff', event_id: $('Mark Brief Dispatched in Postgres').item.json.id, event_code: $('Mark Brief Dispatched in Postgres').item.json.event_code, supplier_code: $('Name Tariff Brief PDF Binary').item.json.supplier_code, supplier_name: $('Name Tariff Brief PDF Binary').item.json.supplier_name, po_number: $('Name Tariff Brief PDF Binary').item.json.po_number, hts_code: $('Name Tariff Brief PDF Binary').item.json.hts_code, dollar_variance: $('Name Tariff Brief PDF Binary').item.json.dollar_variance, brief_pdf_minio_key: $('Name Tariff Brief PDF Binary').item.json.brief_pdf_minio_key, pdf_size_bytes: $('Name Tariff Brief PDF Binary').item.json.pdf_size_bytes, buyer_email: $('Name Tariff Brief PDF Binary').item.json.buyer_email, buyer_email_sent: true, brief_execution_id: String($execution.id), timestamp: $now.toISO() }) }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "4df8f545-0413-4513-bd23-e8c5752215c4",
+      "name": "Return Tariff Brief Result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2144,
+        192
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ok",
+              "name": "ok",
+              "value": "={{ true }}",
+              "type": "boolean"
+            },
+            {
+              "id": "eid",
+              "name": "event_id",
+              "value": "={{ $('Mark Brief Dispatched in Postgres').item.json.id }}",
+              "type": "number"
+            },
+            {
+              "id": "ecode",
+              "name": "event_code",
+              "value": "={{ $('Mark Brief Dispatched in Postgres').item.json.event_code }}",
+              "type": "string"
+            },
+            {
+              "id": "st",
+              "name": "status",
+              "value": "brief_dispatched",
+              "type": "string"
+            },
+            {
+              "id": "pkey",
+              "name": "brief_pdf_minio_key",
+              "value": "={{ $('Name Tariff Brief PDF Binary').item.json.brief_pdf_minio_key }}",
+              "type": "string"
+            },
+            {
+              "id": "psize",
+              "name": "pdf_size_bytes",
+              "value": "={{ $('Name Tariff Brief PDF Binary').item.json.pdf_size_bytes }}",
+              "type": "number"
+            },
+            {
+              "id": "email",
+              "name": "buyer_email",
+              "value": "={{ $('Name Tariff Brief PDF Binary').item.json.buyer_email }}",
+              "type": "string"
+            },
+            {
+              "id": "sent",
+              "name": "buyer_email_sent",
+              "value": "={{ true }}",
+              "type": "boolean"
+            },
+            {
+              "id": "bex",
+              "name": "brief_execution_id",
+              "value": "={{ String($execution.id) }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "2f4f6a9c-d03e-4f62-89d5-9b54c5948781",
+      "name": "Capture Upstream Tariff Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        304
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "43a0dec8-992a-45aa-a63c-8f4385a5a764",
+      "name": "Classify Upstream Tariff Error",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        272,
+        416
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "info",
+              "name": "err",
+              "type": "object",
+              "value": "={{ (() => { const execObj = $('Capture Upstream Tariff Error').item.json.execution || {}; const wfObj = $('Capture Upstream Tariff Error').item.json.workflow || {}; const msg = String(execObj.error?.message || 'Unhandled tariff pipeline failure'); const codeMatch = msg.match(/UPSTREAM_HTTP_(\\d{3})/i) || msg.match(/HTTP\\s+(\\d{3})/i); const httpStatus = codeMatch ? Number(codeMatch[1]) : 500; const lower = msg.toLowerCase(); const sourceApi = lower.includes('federal_register') || lower.includes('fedreg') ? 'federal_register' : (lower.includes('usitc') ? 'usitc' : 'tariff_pipeline'); return { http_status: httpStatus, source_api: sourceApi, redis_backoff_key: 'p10:backoff:' + sourceApi, failed_workflow_id: String(wfObj.id || ''), failed_workflow_name: String(wfObj.name || ''), failed_execution_id: String(execObj.id || ''), failed_node: String(execObj.lastNodeExecuted || 'unknown'), error_message: msg }; })() }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "c25f5edb-662b-4b2b-b7b6-5cc536c074f0",
+      "name": "Increment Redis Backoff Counter",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        496,
+        416
+      ],
+      "parameters": {
+        "operation": "incr",
+        "key": "={{ $('Classify Upstream Tariff Error').item.json.err.redis_backoff_key }}",
+        "expire": true,
+        "ttl": 3600
+      },
+      "credentials": {
+        "redis": {
+          "name": "Redis"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "07a7f81f-be0e-43b9-80b5-e6824003ab48",
+      "name": "Compute Exponential Backoff",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        720,
+        416
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "attempt",
+              "name": "retry_attempt",
+              "type": "number",
+              "value": "={{ Math.max(1, Number(Object.values($json)[0]) || 1) }}"
+            },
+            {
+              "id": "delay",
+              "name": "backoff_seconds",
+              "type": "number",
+              "value": "={{ Math.min(3600, 60 * Math.pow(2, Math.max(1, Number(Object.values($json)[0]) || 1) - 1)) }}"
+            },
+            {
+              "id": "ecode",
+              "name": "error_code",
+              "type": "string",
+              "value": "={{ 'ERR-P10-' + String($('Classify Upstream Tariff Error').item.json.err.http_status) + '-' + String($('Classify Upstream Tariff Error').item.json.err.failed_execution_id || '0') + '-' + String($execution.id) }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "c6352bce-2dab-4384-860f-c08445d285ad",
+      "name": "Log Upstream Error to Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        944,
+        416
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO proj10_tariff.upstream_error_log (error_code, source_api, http_status, backoff_seconds, retry_attempt, failed_workflow_name, failed_execution_id, failed_node, error_message, metadata) VALUES ($1, $2, $3::integer, $4::integer, $5::integer, $6, $7, $8, $9, $10::jsonb) ON CONFLICT (error_code) DO NOTHING RETURNING id, error_code, source_api, http_status, backoff_seconds, retry_attempt, created_at",
+        "options": {
+          "queryReplacement": "={{ [$('Compute Exponential Backoff').item.json.error_code, $('Classify Upstream Tariff Error').item.json.err.source_api, $('Classify Upstream Tariff Error').item.json.err.http_status, $('Compute Exponential Backoff').item.json.backoff_seconds, $('Compute Exponential Backoff').item.json.retry_attempt, $('Classify Upstream Tariff Error').item.json.err.failed_workflow_name, $('Classify Upstream Tariff Error').item.json.err.failed_execution_id, $('Classify Upstream Tariff Error').item.json.err.failed_node, $('Classify Upstream Tariff Error').item.json.err.error_message, JSON.stringify({ redis_backoff_key: $('Classify Upstream Tariff Error').item.json.err.redis_backoff_key, snapshots_protected: true, error_trigger_execution_id: String($execution.id) })] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "Postgres"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "246e7da6-4ff8-4e3e-9df5-561e50ce0f75",
+      "name": "Notify Sink Upstream Error Backoff",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1168,
+        416
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SHARED_MOCK_SINK_URL || 'http://mock-sink:8091') + '/webhook/p10' }}",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event: 'tariff_upstream_error_backoff', project: 'proj10_tariff', error_log_id: $('Log Upstream Error to Postgres').item.json.id || null, error_code: $('Compute Exponential Backoff').item.json.error_code, source_api: $('Classify Upstream Tariff Error').item.json.err.source_api, http_status: $('Classify Upstream Tariff Error').item.json.err.http_status, retry_attempt: $('Compute Exponential Backoff').item.json.retry_attempt, backoff_seconds: $('Compute Exponential Backoff').item.json.backoff_seconds, failed_workflow_name: $('Classify Upstream Tariff Error').item.json.err.failed_workflow_name, failed_execution_id: $('Classify Upstream Tariff Error').item.json.err.failed_execution_id, failed_node: $('Classify Upstream Tariff Error').item.json.err.failed_node, error_message: $('Classify Upstream Tariff Error').item.json.err.error_message, snapshots_protected: true, error_trigger_execution_id: String($execution.id), timestamp: $now.toISO() }) }}",
+        "options": {
+          "timeout": 6000
+        }
+      },
+      "onError": "continueRegularOutput"
     }
+  ],
+  "connections": {
+    "When Called to Generate Tariff Brief": {
+      "main": [
+        [
+          {
+            "node": "Query Supplier Exposure Lines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query Supplier Exposure Lines": {
+      "main": [
+        [
+          {
+            "node": "Build Supplier Tariff Brief HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Supplier Tariff Brief HTML": {
+      "main": [
+        [
+          {
+            "node": "Render Tariff Brief PDF via Gotenberg",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render Tariff Brief PDF via Gotenberg": {
+      "main": [
+        [
+          {
+            "node": "Name Tariff Brief PDF Binary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Name Tariff Brief PDF Binary": {
+      "main": [
+        [
+          {
+            "node": "Archive Tariff Brief PDF to MinIO",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge Tariff Brief PDF Binary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Archive Tariff Brief PDF to MinIO": {
+      "main": [
+        [
+          {
+            "node": "Merge Tariff Brief PDF Binary",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Tariff Brief PDF Binary": {
+      "main": [
+        [
+          {
+            "node": "Email Buyer Tariff Impact Brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Buyer Tariff Impact Brief": {
+      "main": [
+        [
+          {
+            "node": "Mark Brief Dispatched in Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Brief Dispatched in Postgres": {
+      "main": [
+        [
+          {
+            "node": "Notify Sink Tariff Brief Dispatched",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Sink Tariff Brief Dispatched": {
+      "main": [
+        [
+          {
+            "node": "Return Tariff Brief Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Capture Upstream Tariff Error": {
+      "main": [
+        [
+          {
+            "node": "Classify Upstream Tariff Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Upstream Tariff Error": {
+      "main": [
+        [
+          {
+            "node": "Increment Redis Backoff Counter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Increment Redis Backoff Counter": {
+      "main": [
+        [
+          {
+            "node": "Compute Exponential Backoff",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute Exponential Backoff": {
+      "main": [
+        [
+          {
+            "node": "Log Upstream Error to Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Upstream Error to Postgres": {
+      "main": [
+        [
+          {
+            "node": "Notify Sink Upstream Error Backoff",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true
+  },
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "nodeGroups": [
+    {
+      "id": "1274e892-64aa-4966-8f6b-6dd4735ecaa2",
+      "name": "Build and Render Tariff Brief PDF",
+      "nodeIds": [
+        "04835d62-e12b-457a-b8a3-b4f380ab8518",
+        "a1651343-0242-4d5b-8ba7-1b9d0eb46131",
+        "6ed80f0a-8cde-4de4-ab7e-e4597081f2fd"
+      ],
+      "description": "Queries supplier confirmed exposures, builds executive HTML brief, and renders PDF via Gotenberg."
+    },
+    {
+      "id": "9b2695d0-8d1c-4a4e-989b-a05a57d6ed90",
+      "name": "Deliver Brief and Record Audit",
+      "nodeIds": [
+        "ac1239f1-0536-40cd-a4fe-2ab196aeafe1",
+        "834dc3d8-0948-4bbd-8c23-d0c83ba3a1c3",
+        "b9a1a79a-b9a6-43a6-880d-6d59fbe8b40d",
+        "4df8f545-0413-4513-bd23-e8c5752215c4"
+      ],
+      "description": "Emails Gotenberg PDF brief to buyer via Mailpit SMTP, updates exposure_events, and notifies sink."
+    },
+    {
+      "id": "6df0d15d-d995-409e-b471-8f747c299f99",
+      "name": "Handle Upstream 403/5xx Backoff",
+      "nodeIds": [
+        "43a0dec8-992a-45aa-a63c-8f4385a5a764",
+        "c25f5edb-662b-4b2b-b7b6-5cc536c074f0",
+        "07a7f81f-be0e-43b9-80b5-e6824003ab48",
+        "c6352bce-2dab-4384-860f-c08445d285ad",
+        "246e7da6-4ff8-4e3e-9df5-561e50ce0f75"
+      ],
+      "description": "Tracks Redis exponential backoff, logs upstream 403/5xx audit row without touching snapshots, and alerts sink."
+    }
+  ],
+  "pinData": null,
+  "sourceWorkflowId": null,
+  "tags": [
+    {
+      "name": "import-tariff-tracker"
+    },
+    {
+      "name": "subworkflow"
+    }
+  ],
+  "versionMetadata": {
+    "name": "Initial version",
+    "description": "Created with 17 nodes: When Called to Generate Tariff Brief, Query Supplier Exposure Lines, Build Supplier Tariff Brief HTML, Render Tariff Brief PDF via Gotenberg, Name Tariff Brief PDF Binary and 12 more"
   }
-]
+}

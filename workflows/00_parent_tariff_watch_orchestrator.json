@@ -1,1145 +1,1084 @@
-Postgres 16 is outside the supported range and receives compatibility support only. Upgrade to Postgres 17 or newer.
-Acquiring database migration lock...
-[
-  {
-    "updatedAt": "2026-11-26T16:10:43.781Z",
-    "createdAt": "2026-11-26T16:03:58.920Z",
-    "id": "S6YESE9ExrVcgbrO",
-    "name": "Orchestrate HTS Tariff and Federal Register Watch",
-    "description": "Polls live USITC HTS REST API and U.S. Federal Register JSON API twice daily and via /webhook/p10/poll, deduplicates revisions in Postgres, routes HTTP 403/5xx cleanly to Error Trigger, and invokes Sub-WFs 1-2.",
-    "active": true,
-    "isArchived": false,
-    "nodes": [
-      {
-        "id": "0ecb4f8b-8cb6-44d5-91a1-dc242e20aa21",
-        "name": "Twice-Daily Tariff Watch Schedule",
-        "type": "n8n-nodes-base.scheduleTrigger",
-        "typeVersion": 1.3,
-        "position": [
-          0,
-          288
-        ],
-        "parameters": {
-          "rule": {
-            "interval": [
-              {
-                "field": "hours",
-                "hoursInterval": 12
-              }
-            ]
-          }
+{
+  "name": "[Import Tariff Tracker] 1. Tariff & Federal Register Watch",
+  "description": "Polls live USITC HTS REST API and U.S. Federal Register JSON API twice daily and via /webhook/p10/poll, deduplicates revisions in Postgres, routes HTTP 403/5xx cleanly to Error Trigger, and invokes Sub-WFs 1-2.",
+  "active": false,
+  "nodes": [
+    {
+      "id": "0ecb4f8b-8cb6-44d5-91a1-dc242e20aa21",
+      "name": "Twice-Daily Tariff Watch Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        288
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 12
+            }
+          ]
         }
+      }
+    },
+    {
+      "id": "6dab65cc-c612-4340-b9ce-ef992ff08dae",
+      "name": "Resolve Poll Configuration",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        384
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const raw = $input.first()?.json || {};\nconst isWebhook = Boolean(raw.body !== undefined || raw.headers !== undefined || raw.webhookUrl !== undefined);\nconst body = isWebhook ? (raw.body || {}) : {};\nconst modeRaw = String(body.source_mode || 'live').trim().toLowerCase();\nconst sourceMode = modeRaw === 'mock' ? 'mock' : 'live';\nconst htsKeyword = String(body.hts_keyword || (sourceMode === 'mock' ? '7318.15.2030' : '7318.15.20')).trim();\nconst today = new Date().toISOString().slice(0, 10);\nconst htsRevision = String(body.hts_revision || (sourceMode === 'mock' ? 'mock-sec232-' + today : 'live-' + today)).trim();\nconst forceReprocess = Boolean(body.force_reprocess === true);\nreturn [{\n  json: {\n    is_webhook: isWebhook,\n    source_mode: sourceMode,\n    hts_keyword: htsKeyword,\n    hts_revision: htsRevision,\n    force_reprocess: forceReprocess,\n    parent_execution_id: String($execution.id)\n  }\n}];"
+      }
+    },
+    {
+      "id": "0f8bc65f-60e2-4605-aec4-5d4f40da5eb4",
+      "name": "Receive Tariff Poll Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        480
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "p10/poll",
+        "authentication": "none",
+        "responseMode": "responseNode"
       },
-      {
-        "id": "6dab65cc-c612-4340-b9ce-ef992ff08dae",
-        "name": "Resolve Poll Configuration",
-        "type": "n8n-nodes-base.code",
-        "typeVersion": 2,
-        "position": [
-          224,
-          384
-        ],
-        "parameters": {
-          "mode": "runOnceForAllItems",
-          "language": "javaScript",
-          "jsCode": "const raw = $input.first()?.json || {};\nconst isWebhook = Boolean(raw.body !== undefined || raw.headers !== undefined || raw.webhookUrl !== undefined);\nconst body = isWebhook ? (raw.body || {}) : {};\nconst modeRaw = String(body.source_mode || 'live').trim().toLowerCase();\nconst sourceMode = modeRaw === 'mock' ? 'mock' : 'live';\nconst htsKeyword = String(body.hts_keyword || (sourceMode === 'mock' ? '7318.15.2030' : '7318.15.20')).trim();\nconst today = new Date().toISOString().slice(0, 10);\nconst htsRevision = String(body.hts_revision || (sourceMode === 'mock' ? 'mock-sec232-' + today : 'live-' + today)).trim();\nconst forceReprocess = Boolean(body.force_reprocess === true);\nreturn [{\n  json: {\n    is_webhook: isWebhook,\n    source_mode: sourceMode,\n    hts_keyword: htsKeyword,\n    hts_revision: htsRevision,\n    force_reprocess: forceReprocess,\n    parent_execution_id: String($execution.id)\n  }\n}];"
-        }
-      },
-      {
-        "id": "0f8bc65f-60e2-4605-aec4-5d4f40da5eb4",
-        "name": "Receive Tariff Poll Webhook",
-        "type": "n8n-nodes-base.webhook",
-        "typeVersion": 2.2,
-        "position": [
-          0,
-          480
-        ],
-        "parameters": {
-          "httpMethod": "POST",
-          "path": "p10/poll",
-          "authentication": "none",
-          "responseMode": "responseNode"
+      "webhookId": "05e75206-1531-4eec-a03e-0c78f8bb6889"
+    },
+    {
+      "id": "b2fd7813-4b48-4cb9-b058-20d893dfb12f",
+      "name": "Fetch Federal Register Notices",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        384
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Resolve Poll Configuration').item.json.source_mode === 'mock' ? (($env.PROJ10_MOCK_TRADE_URL || 'http://proj10-mock-trade:8110') + '/api/v1/documents.json?agencies=ustr,cbp,ita') : (($env.FEDREG_API_BASE || 'https://www.federalregister.gov/api/v1').replace(/\\/+$/, '') + '/documents.json?conditions[agencies][]=international-trade-administration&per_page=5') }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "n8n-hts-tariff-ledger/1.0 (open-source-supply-chain-monitor)"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
         },
-        "webhookId": "05e75206-1531-4eec-a03e-0c78f8bb6889"
-      },
-      {
-        "id": "b2fd7813-4b48-4cb9-b058-20d893dfb12f",
-        "name": "Fetch Federal Register Notices",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.5,
-        "position": [
-          448,
-          384
-        ],
-        "parameters": {
-          "method": "GET",
-          "url": "={{ $('Resolve Poll Configuration').item.json.source_mode === 'mock' ? (($env.PROJ10_MOCK_TRADE_URL || 'http://proj10-mock-trade:8110') + '/api/v1/documents.json?agencies=ustr,cbp,ita') : 'https://www.federalregister.gov/api/v1/documents.json?conditions[agencies][]=international-trade-administration&per_page=5' }}",
-          "sendHeaders": true,
-          "headerParameters": {
-            "parameters": [
-              {
-                "name": "User-Agent",
-                "value": "n8n-hts-tariff-ledger/1.0 (open-source-supply-chain-monitor)"
-              },
-              {
-                "name": "Accept",
-                "value": "application/json"
-              }
-            ]
-          },
-          "options": {
-            "timeout": 20000,
+        "options": {
+          "timeout": 20000,
+          "response": {
             "response": {
-              "response": {
-                "fullResponse": true,
-                "neverError": true,
-                "responseFormat": "json"
-              }
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
             }
           }
         }
-      },
-      {
-        "id": "a1287f4b-3998-45b6-bc2b-8cbe85b7eace",
-        "name": "Is Federal Register HTTP 2xx",
-        "type": "n8n-nodes-base.if",
-        "typeVersion": 2.2,
-        "position": [
-          672,
-          384
-        ],
-        "parameters": {
-          "conditions": {
-            "options": {
-              "caseSensitive": true,
-              "leftValue": "",
-              "typeValidation": "strict"
-            },
-            "conditions": [
-              {
-                "leftValue": "={{ Number($('Fetch Federal Register Notices').item.json.statusCode || 0) >= 200 && Number($('Fetch Federal Register Notices').item.json.statusCode || 0) < 300 }}",
-                "operator": {
-                  "type": "boolean",
-                  "operation": "true"
-                }
-              }
-            ],
-            "combinator": "and"
-          }
-        }
-      },
-      {
-        "id": "02a29808-1146-4073-931c-0f3c8e1fe041",
-        "name": "Fetch USITC HTS Duty Rates",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.5,
-        "position": [
-          1056,
-          288
-        ],
-        "parameters": {
-          "method": "GET",
-          "url": "={{ $('Resolve Poll Configuration').item.json.source_mode === 'mock' ? (($env.PROJ10_MOCK_TRADE_URL || 'http://proj10-mock-trade:8110') + '/reststop/search?keyword=' + encodeURIComponent($('Resolve Poll Configuration').item.json.hts_keyword)) : ('https://hts.usitc.gov/reststop/search?keyword=' + encodeURIComponent($('Resolve Poll Configuration').item.json.hts_keyword)) }}",
-          "sendHeaders": true,
-          "headerParameters": {
-            "parameters": [
-              {
-                "name": "User-Agent",
-                "value": "n8n-hts-tariff-ledger/1.0 (open-source-supply-chain-monitor)"
-              },
-              {
-                "name": "Accept",
-                "value": "application/json"
-              }
-            ]
-          },
+      }
+    },
+    {
+      "id": "a1287f4b-3998-45b6-bc2b-8cbe85b7eace",
+      "name": "Is Federal Register HTTP 2xx",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        672,
+        384
+      ],
+      "parameters": {
+        "conditions": {
           "options": {
-            "timeout": 20000,
-            "response": {
-              "response": {
-                "fullResponse": true,
-                "neverError": true,
-                "responseFormat": "json"
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Number($('Fetch Federal Register Notices').item.json.statusCode || 0) >= 200 && Number($('Fetch Federal Register Notices').item.json.statusCode || 0) < 300 }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
               }
             }
-          }
+          ],
+          "combinator": "and"
         }
-      },
-      {
-        "id": "a51defdb-4ed2-4a6a-98e3-9b2e70e9bbb3",
-        "name": "Is USITC HTTP 2xx",
-        "type": "n8n-nodes-base.if",
-        "typeVersion": 2.2,
-        "position": [
-          1424,
-          288
-        ],
-        "parameters": {
-          "conditions": {
-            "options": {
-              "caseSensitive": true,
-              "leftValue": "",
-              "typeValidation": "strict"
+      }
+    },
+    {
+      "id": "02a29808-1146-4073-931c-0f3c8e1fe041",
+      "name": "Fetch USITC HTS Duty Rates",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1056,
+        288
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Resolve Poll Configuration').item.json.source_mode === 'mock' ? (($env.PROJ10_MOCK_TRADE_URL || 'http://proj10-mock-trade:8110') + '/reststop/search?keyword=' + encodeURIComponent($('Resolve Poll Configuration').item.json.hts_keyword)) : ((($env.USITC_HTS_API_BASE || 'https://hts.usitc.gov/reststop').replace(/\\/+$/, '') + '/search?keyword=') + encodeURIComponent($('Resolve Poll Configuration').item.json.hts_keyword)) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "n8n-hts-tariff-ledger/1.0 (open-source-supply-chain-monitor)"
             },
-            "conditions": [
-              {
-                "leftValue": "={{ Number($('Fetch USITC HTS Duty Rates').item.json.statusCode || 0) >= 200 && Number($('Fetch USITC HTS Duty Rates').item.json.statusCode || 0) < 300 }}",
-                "operator": {
-                  "type": "boolean",
-                  "operation": "true"
-                }
-              }
-            ],
-            "combinator": "and"
-          }
-        }
-      },
-      {
-        "id": "a429c49f-ee08-4a78-b3db-ff5d38686713",
-        "name": "Parse Upstream Trade API Payloads",
-        "type": "n8n-nodes-base.code",
-        "typeVersion": 2,
-        "position": [
-          1696,
-          320
-        ],
-        "parameters": {
-          "mode": "runOnceForAllItems",
-          "language": "javaScript",
-          "jsCode": "const cfg = $('Resolve Poll Configuration').first().json;\nconst fedResp = $('Fetch Federal Register Notices').first().json || {};\nconst usitcResp = $('Fetch USITC HTS Duty Rates').first().json || {};\nconst fedBody = fedResp.body || {};\nconst rawNotices = Array.isArray(fedBody.results) ? fedBody.results : (Array.isArray(fedBody) ? fedBody : []);\nconst rawUsitc = Array.isArray(usitcResp.body) ? usitcResp.body : (Array.isArray(usitcResp.body?.results) ? usitcResp.body.results : []);\nconst parseRatePct = (txt) => {\n  const s = String(txt || '').trim();\n  if (!s || /^free$/i.test(s)) return '0.00';\n  const m = s.match(/(\\d+(?:\\.\\d+)?)\\s*%/);\n  if (m) return (Math.round(Number(m[1]) * 100) / 100).toFixed(2);\n  return '0.00';\n};\nlet carriedGeneralText = '';\nlet carriedRatePct = '0.00';\nconst snapshots = [];\nconst seenHts = new Set();\nfor (const row of rawUsitc) {\n  if (!row || typeof row !== 'object') continue;\n  const rawCode = String(row.htsno || '').trim();\n  const genTxt = String(row.general || '').trim();\n  if (genTxt) {\n    carriedGeneralText = genTxt;\n    carriedRatePct = parseRatePct(genTxt);\n  }\n  const digits = rawCode.replace(/[^0-9]/g, '');\n  if (!rawCode || digits.length < 4 || seenHts.has(rawCode)) continue;\n  seenHts.add(rawCode);\n  snapshots.push({\n    hts_code: rawCode,\n    hts_digits: digits,\n    hts_revision: cfg.hts_revision,\n    source_api: cfg.source_mode === 'mock' ? 'mock_trade_api' : 'usitc_live',\n    description: String(row.description || '').slice(0, 500),\n    general_rate_text: genTxt || carriedGeneralText || 'Free',\n    duty_rate_pct: genTxt ? parseRatePct(genTxt) : carriedRatePct,\n    special_rate_text: String(row.special || '').slice(0, 250),\n    column2_rate_text: String(row.other || '').slice(0, 100)\n  });\n  if (snapshots.length >= 15) break;\n}\nconst notices = [];\nfor (const doc of rawNotices.slice(0, 5)) {\n  if (!doc || typeof doc !== 'object') continue;\n  const docNum = String(doc.document_number || '').trim();\n  if (!docNum) continue;\n  const agencies = Array.isArray(doc.agencies) ? doc.agencies.map((a) => (typeof a === 'string' ? a : String(a.name || a.slug || ''))) : [];\n  const pubDate = String(doc.publication_date || '').slice(0, 10);\n  const effDate = String(doc.effective_on || doc.effective_date || pubDate || '').slice(0, 10);\n  const addPctNum = Number(doc.additional_duty_pct);\n  const addPct = Number.isFinite(addPctNum) && addPctNum > 0 ? (Math.round(addPctNum * 100) / 100).toFixed(2) : '0.00';\n  notices.push({\n    document_number: docNum,\n    title: String(doc.title || 'Federal Register Trade Notice').slice(0, 400),\n    notice_type: String(doc.type || 'Notice'),\n    agencies,\n    publication_date: pubDate,\n    effective_date: effDate,\n    abstract: String(doc.abstract || '').slice(0, 2000),\n    body_excerpt: String(doc.body_excerpt || doc.abstract || '').slice(0, 3000),\n    additional_duty_pct: addPct,\n    source_api: cfg.source_mode === 'mock' ? 'mock_trade_api' : 'federal_register_live',\n    source_url: String(doc.html_url || '')\n  });\n}\nconst primary = notices.length > 0 ? notices[0] : null;\nreturn [{\n  json: {\n    source_mode: cfg.source_mode,\n    hts_revision: cfg.hts_revision,\n    force_reprocess: cfg.force_reprocess,\n    is_webhook: cfg.is_webhook,\n    fedreg_http_status: Number(fedResp.statusCode || 200),\n    usitc_http_status: Number(usitcResp.statusCode || 200),\n    snapshots_count: snapshots.length,\n    notices_count: notices.length,\n    snapshots_json: JSON.stringify(snapshots),\n    notices_json: JSON.stringify(notices),\n    primary_document_number: primary ? primary.document_number : '',\n    primary_notice_title: primary ? primary.title : '',\n    primary_effective_date: primary ? primary.effective_date : '',\n    primary_notice_text: primary ? (primary.abstract + ' ' + primary.body_excerpt).trim() : '',\n    primary_additional_duty_pct: primary ? primary.additional_duty_pct : '0.00'\n  }\n}];"
-        }
-      },
-      {
-        "id": "79103951-0c16-41fd-88af-8603d06758fa",
-        "name": "Persist HTS Snapshots and Notices",
-        "type": "n8n-nodes-base.postgres",
-        "typeVersion": 2.8,
-        "position": [
-          1920,
-          320
-        ],
-        "parameters": {
-          "operation": "executeQuery",
-          "query": "WITH ins_snaps AS (INSERT INTO proj10_tariff.hts_rate_snapshots (hts_code, hts_digits, hts_revision, source_api, description, general_rate_text, duty_rate_pct, special_rate_text, column2_rate_text, raw_payload) SELECT s->>'hts_code', s->>'hts_digits', s->>'hts_revision', s->>'source_api', COALESCE(s->>'description', ''), COALESCE(s->>'general_rate_text', ''), COALESCE(NULLIF(s->>'duty_rate_pct', ''), '0.00')::numeric(6,2), COALESCE(s->>'special_rate_text', ''), COALESCE(s->>'column2_rate_text', ''), s FROM jsonb_array_elements($1::jsonb) AS s ON CONFLICT (hts_code, hts_revision) DO NOTHING RETURNING id, hts_code), ins_notices AS (INSERT INTO proj10_tariff.fedreg_notices (document_number, title, notice_type, agencies, publication_date, effective_date, abstract, body_excerpt, additional_duty_pct, source_api, source_url, raw_payload) SELECT n->>'document_number', n->>'title', COALESCE(n->>'notice_type', 'Notice'), COALESCE(n->'agencies', '[]'::jsonb), NULLIF(n->>'publication_date', '')::date, NULLIF(n->>'effective_date', '')::date, COALESCE(n->>'abstract', ''), COALESCE(n->>'body_excerpt', ''), COALESCE(NULLIF(n->>'additional_duty_pct', ''), '0.00')::numeric(6,2), COALESCE(n->>'source_api', 'federal_register_live'), COALESCE(n->>'source_url', ''), n FROM jsonb_array_elements($2::jsonb) AS n ON CONFLICT (document_number) DO NOTHING RETURNING id, document_number) SELECT (SELECT COUNT(*)::integer FROM ins_snaps) AS snapshots_inserted, (SELECT COUNT(*)::integer FROM ins_notices) AS notices_inserted, (SELECT COUNT(*)::integer FROM proj10_tariff.hts_rate_snapshots) AS total_snapshots_in_db, (SELECT COUNT(*)::integer FROM proj10_tariff.fedreg_notices) AS total_notices_in_db, EXISTS (SELECT 1 FROM ins_notices WHERE document_number = $3) AS primary_notice_is_new",
-          "options": {
-            "queryReplacement": "={{ [$('Parse Upstream Trade API Payloads').item.json.snapshots_json, $('Parse Upstream Trade API Payloads').item.json.notices_json, $('Parse Upstream Trade API Payloads').item.json.primary_document_number] }}"
-          }
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
         },
-        "credentials": {
-          "postgres": {
-            "id": "cred_shared_postgres_01",
-            "name": "Shared Local Postgres"
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
           }
         }
-      },
-      {
-        "id": "010ea6b4-3cb0-4ad8-aec4-a7fb10f3fb2a",
-        "name": "Has New Notice or Snapshot to Match",
-        "type": "n8n-nodes-base.if",
-        "typeVersion": 2.2,
-        "position": [
-          2176,
-          192
-        ],
-        "parameters": {
-          "conditions": {
-            "options": {
-              "caseSensitive": true,
-              "leftValue": "",
-              "typeValidation": "strict"
-            },
-            "conditions": [
-              {
-                "leftValue": "={{ Boolean($('Parse Upstream Trade API Payloads').item.json.primary_document_number) && (Boolean($('Persist HTS Snapshots and Notices').item.json.primary_notice_is_new) || Number($('Persist HTS Snapshots and Notices').item.json.snapshots_inserted || 0) > 0 || Boolean($('Parse Upstream Trade API Payloads').item.json.force_reprocess)) }}",
-                "operator": {
-                  "type": "boolean",
-                  "operation": "true"
-                }
-              }
-            ],
-            "combinator": "and"
-          }
-        }
-      },
-      {
-        "id": "f273b1d8-56d4-4d9d-90b6-eff7f607e377",
-        "name": "Run HTS BOM Matcher Sub-Workflow",
-        "type": "n8n-nodes-base.executeWorkflow",
-        "typeVersion": 1.4,
-        "position": [
-          2400,
-          96
-        ],
-        "parameters": {
-          "source": "database",
-          "workflowId": {
-            "__rl": true,
-            "mode": "id",
-            "value": "K5LSCrcaxR4QPsGE"
-          },
-          "mode": "once",
-          "options": {
-            "waitForSubWorkflow": true
-          },
-          "workflowInputs": {
-            "mappingMode": "defineBelow",
-            "value": {
-              "document_number": "={{ $('Parse Upstream Trade API Payloads').item.json.primary_document_number }}",
-              "notice_title": "={{ $('Parse Upstream Trade API Payloads').item.json.primary_notice_title }}",
-              "effective_date": "={{ $('Parse Upstream Trade API Payloads').item.json.primary_effective_date }}",
-              "notice_text": "={{ $('Parse Upstream Trade API Payloads').item.json.primary_notice_text }}",
-              "additional_duty_pct": "={{ $('Parse Upstream Trade API Payloads').item.json.primary_additional_duty_pct }}",
-              "hts_revision": "={{ $('Parse Upstream Trade API Payloads').item.json.hts_revision }}",
-              "source_mode": "={{ $('Parse Upstream Trade API Payloads').item.json.source_mode }}",
-              "usitc_rates_json": "={{ $('Parse Upstream Trade API Payloads').item.json.snapshots_json }}"
-            },
-            "schema": [
-              {
-                "id": "document_number",
-                "displayName": "document_number",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "notice_title",
-                "displayName": "notice_title",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "effective_date",
-                "displayName": "effective_date",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "notice_text",
-                "displayName": "notice_text",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "additional_duty_pct",
-                "displayName": "additional_duty_pct",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "hts_revision",
-                "displayName": "hts_revision",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "source_mode",
-                "displayName": "source_mode",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "usitc_rates_json",
-                "displayName": "usitc_rates_json",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              }
-            ]
-          }
-        }
-      },
-      {
-        "id": "3d8cf257-58c4-4873-9adc-d3c5e8a2733d",
-        "name": "Has Flagged PO Dollar Exposure",
-        "type": "n8n-nodes-base.if",
-        "typeVersion": 2.2,
-        "position": [
-          2624,
-          96
-        ],
-        "parameters": {
-          "conditions": {
-            "options": {
-              "caseSensitive": true,
-              "leftValue": "",
-              "typeValidation": "strict"
-            },
-            "conditions": [
-              {
-                "leftValue": "={{ Number($('Run HTS BOM Matcher Sub-Workflow').item.json.flagged_count || 0) > 0 }}",
-                "operator": {
-                  "type": "boolean",
-                  "operation": "true"
-                }
-              }
-            ],
-            "combinator": "and"
-          }
-        }
-      },
-      {
-        "id": "32d2189e-35a2-4107-895d-b3a6263bab6f",
-        "name": "Run HITL Customs Verification Sub-Workflow",
-        "type": "n8n-nodes-base.executeWorkflow",
-        "typeVersion": 1.4,
-        "position": [
-          2896,
-          128
-        ],
-        "parameters": {
-          "source": "database",
-          "workflowId": {
-            "__rl": true,
-            "mode": "id",
-            "value": "98hgmE5k9ylk7HHn"
-          },
-          "mode": "once",
-          "options": {
-            "waitForSubWorkflow": true
-          },
-          "workflowInputs": {
-            "mappingMode": "defineBelow",
-            "value": {
-              "document_number": "={{ $('Run HTS BOM Matcher Sub-Workflow').item.json.document_number }}",
-              "notice_title": "={{ $('Parse Upstream Trade API Payloads').item.json.primary_notice_title }}",
-              "effective_date": "={{ $('Parse Upstream Trade API Payloads').item.json.primary_effective_date }}",
-              "exposures_json": "={{ JSON.stringify($('Run HTS BOM Matcher Sub-Workflow').item.json.exposures || []) }}"
-            },
-            "schema": [
-              {
-                "id": "document_number",
-                "displayName": "document_number",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "notice_title",
-                "displayName": "notice_title",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "effective_date",
-                "displayName": "effective_date",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "exposures_json",
-                "displayName": "exposures_json",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              }
-            ]
-          }
-        }
-      },
-      {
-        "id": "6aa6e845-0f52-4336-8fd2-6516496691c3",
-        "name": "Is Webhook Triggered (Flagged)",
-        "type": "n8n-nodes-base.if",
-        "typeVersion": 2.2,
-        "position": [
-          3120,
-          128
-        ],
-        "parameters": {
-          "conditions": {
-            "options": {
-              "caseSensitive": true,
-              "leftValue": "",
-              "typeValidation": "strict"
-            },
-            "conditions": [
-              {
-                "leftValue": "={{ Boolean($('Resolve Poll Configuration').item.json.is_webhook) }}",
-                "operator": {
-                  "type": "boolean",
-                  "operation": "true"
-                }
-              }
-            ],
-            "combinator": "and"
-          }
-        }
-      },
-      {
-        "id": "302f2e9b-2704-4086-91a7-3c650f110135",
-        "name": "Respond Tariff Exposure Flagged",
-        "type": "n8n-nodes-base.respondToWebhook",
-        "typeVersion": 1.5,
-        "position": [
-          3344,
-          128
-        ],
-        "parameters": {
-          "respondWith": "json",
-          "responseBody": "={{ JSON.stringify({ ok: true, status: 'exposure_flagged', source_mode: $('Parse Upstream Trade API Payloads').item.json.source_mode, hts_revision: $('Parse Upstream Trade API Payloads').item.json.hts_revision, fedreg_http_status: $('Parse Upstream Trade API Payloads').item.json.fedreg_http_status, usitc_http_status: $('Parse Upstream Trade API Payloads').item.json.usitc_http_status, snapshots_inserted: $('Persist HTS Snapshots and Notices').item.json.snapshots_inserted, notices_inserted: $('Persist HTS Snapshots and Notices').item.json.notices_inserted, total_snapshots_in_db: $('Persist HTS Snapshots and Notices').item.json.total_snapshots_in_db, total_notices_in_db: $('Persist HTS Snapshots and Notices').item.json.total_notices_in_db, document_number: $('Run HTS BOM Matcher Sub-Workflow').item.json.document_number, extracted_hts_codes: $('Run HTS BOM Matcher Sub-Workflow').item.json.extracted_hts_codes, flagged_count: $('Run HTS BOM Matcher Sub-Workflow').item.json.flagged_count, total_dollar_variance: $('Run HTS BOM Matcher Sub-Workflow').item.json.total_dollar_variance, exposure_events: $('Run HITL Customs Verification Sub-Workflow').item.json.exposure_events || [], parent_execution_id: String($execution.id), matcher_execution_id: $('Run HTS BOM Matcher Sub-Workflow').item.json.matcher_execution_id, hitl_execution_id: $('Run HITL Customs Verification Sub-Workflow').item.json.sub2_execution_id }) }}",
-          "options": {
-            "responseCode": 200
-          }
-        }
-      },
-      {
-        "id": "656f6dfb-06df-4455-9f4e-9482217694a3",
-        "name": "Is Webhook Triggered (Clean)",
-        "type": "n8n-nodes-base.if",
-        "typeVersion": 2.2,
-        "position": [
-          3008,
-          192
-        ],
-        "parameters": {
-          "conditions": {
-            "options": {
-              "caseSensitive": true,
-              "leftValue": "",
-              "typeValidation": "strict"
-            },
-            "conditions": [
-              {
-                "leftValue": "={{ Boolean($('Resolve Poll Configuration').item.json.is_webhook) }}",
-                "operator": {
-                  "type": "boolean",
-                  "operation": "true"
-                }
-              }
-            ],
-            "combinator": "and"
-          }
-        }
-      },
-      {
-        "id": "f4a0e9e4-a40f-4983-8209-a66e2d2b8f66",
-        "name": "Respond Snapshot Persisted No Variance",
-        "type": "n8n-nodes-base.respondToWebhook",
-        "typeVersion": 1.5,
-        "position": [
-          3376,
-          192
-        ],
-        "parameters": {
-          "respondWith": "json",
-          "responseBody": "={{ JSON.stringify({ ok: true, status: 'snapshot_persisted_no_variance', source_mode: $('Parse Upstream Trade API Payloads').item.json.source_mode, hts_revision: $('Parse Upstream Trade API Payloads').item.json.hts_revision, fedreg_http_status: $('Parse Upstream Trade API Payloads').item.json.fedreg_http_status, usitc_http_status: $('Parse Upstream Trade API Payloads').item.json.usitc_http_status, snapshots_fetched: $('Parse Upstream Trade API Payloads').item.json.snapshots_count, notices_fetched: $('Parse Upstream Trade API Payloads').item.json.notices_count, snapshots_inserted: $('Persist HTS Snapshots and Notices').item.json.snapshots_inserted, notices_inserted: $('Persist HTS Snapshots and Notices').item.json.notices_inserted, total_snapshots_in_db: $('Persist HTS Snapshots and Notices').item.json.total_snapshots_in_db, total_notices_in_db: $('Persist HTS Snapshots and Notices').item.json.total_notices_in_db, document_number: $('Run HTS BOM Matcher Sub-Workflow').item.json.document_number, flagged_count: 0, total_dollar_variance: '0.00', parent_execution_id: String($execution.id), matcher_execution_id: $('Run HTS BOM Matcher Sub-Workflow').item.json.matcher_execution_id }) }}",
-          "options": {
-            "responseCode": 200
-          }
-        }
-      },
-      {
-        "id": "b322f0a5-4a84-4f95-b1a3-86c7e2759fec",
-        "name": "Is Webhook Triggered (Dedup)",
-        "type": "n8n-nodes-base.if",
-        "typeVersion": 2.2,
-        "position": [
-          2400,
-          288
-        ],
-        "parameters": {
-          "conditions": {
-            "options": {
-              "caseSensitive": true,
-              "leftValue": "",
-              "typeValidation": "strict"
-            },
-            "conditions": [
-              {
-                "leftValue": "={{ Boolean($('Resolve Poll Configuration').item.json.is_webhook) }}",
-                "operator": {
-                  "type": "boolean",
-                  "operation": "true"
-                }
-              }
-            ],
-            "combinator": "and"
-          }
-        }
-      },
-      {
-        "id": "0eb87701-5ebf-4981-9698-c3f05c61294b",
-        "name": "Respond Poll Deduplicated",
-        "type": "n8n-nodes-base.respondToWebhook",
-        "typeVersion": 1.5,
-        "position": [
-          2624,
-          288
-        ],
-        "parameters": {
-          "respondWith": "json",
-          "responseBody": "={{ JSON.stringify({ ok: true, status: 'deduplicated_no_change', deduplicated: true, source_mode: $('Parse Upstream Trade API Payloads').item.json.source_mode, hts_revision: $('Parse Upstream Trade API Payloads').item.json.hts_revision, snapshots_inserted: $('Persist HTS Snapshots and Notices').item.json.snapshots_inserted, notices_inserted: $('Persist HTS Snapshots and Notices').item.json.notices_inserted, total_snapshots_in_db: $('Persist HTS Snapshots and Notices').item.json.total_snapshots_in_db, total_notices_in_db: $('Persist HTS Snapshots and Notices').item.json.total_notices_in_db, flagged_count: 0, parent_execution_id: String($execution.id) }) }}",
-          "options": {
-            "responseCode": 200
-          }
-        }
-      },
-      {
-        "id": "30ae73eb-8ef1-4ff4-b124-19a8d53c5dd5",
-        "name": "Is Webhook on USITC Error",
-        "type": "n8n-nodes-base.if",
-        "typeVersion": 2.2,
-        "position": [
-          1696,
-          608
-        ],
-        "parameters": {
-          "conditions": {
-            "options": {
-              "caseSensitive": true,
-              "leftValue": "",
-              "typeValidation": "strict"
-            },
-            "conditions": [
-              {
-                "leftValue": "={{ Boolean($('Resolve Poll Configuration').item.json.is_webhook) }}",
-                "operator": {
-                  "type": "boolean",
-                  "operation": "true"
-                }
-              }
-            ],
-            "combinator": "and"
-          }
-        }
-      },
-      {
-        "id": "e074a1e6-e981-46a6-a608-95becf4cf68a",
-        "name": "Respond USITC Upstream Error (502)",
-        "type": "n8n-nodes-base.respondToWebhook",
-        "typeVersion": 1.5,
-        "position": [
-          1920,
-          512
-        ],
-        "parameters": {
-          "respondWith": "json",
-          "responseBody": "={{ JSON.stringify({ ok: false, error: 'upstream_api_error', source_api: 'usitc', http_status: Number($('Fetch USITC HTS Duty Rates').item.json.statusCode || 502), message: String($('Fetch USITC HTS Duty Rates').item.json.body?.message || 'USITC HTS REST API returned non-2xx'), snapshots_protected: true, error_trigger_dispatched: true, parent_execution_id: String($execution.id) }) }}",
-          "options": {
-            "responseCode": 502
-          }
-        }
-      },
-      {
-        "id": "32e6fbe1-14cb-4603-a96d-0de856611ef8",
-        "name": "Raise USITC Upstream Error",
-        "type": "n8n-nodes-base.code",
-        "typeVersion": 2,
-        "position": [
-          2144,
-          512
-        ],
-        "parameters": {
-          "mode": "runOnceForAllItems",
-          "language": "javaScript",
-          "jsCode": "const resp = $('Fetch USITC HTS Duty Rates').first().json || {};\nconst status = Number(resp.statusCode || 502);\nconst detail = String(resp.body?.message || resp.statusMessage || 'Upstream HTTP error');\nthrow new Error('UPSTREAM_HTTP_' + status + ': usitc returned HTTP ' + status + ' — ' + detail);"
-        }
-      },
-      {
-        "id": "84b48d20-7b11-47d6-ba9f-38cf6347cc24",
-        "name": "Raise Scheduled USITC Upstream Error",
-        "type": "n8n-nodes-base.code",
-        "typeVersion": 2,
-        "position": [
-          1920,
-          704
-        ],
-        "parameters": {
-          "mode": "runOnceForAllItems",
-          "language": "javaScript",
-          "jsCode": "const resp = $('Fetch USITC HTS Duty Rates').first().json || {};\nconst status = Number(resp.statusCode || 502);\nconst detail = String(resp.body?.message || resp.statusMessage || 'Upstream HTTP error');\nthrow new Error('UPSTREAM_HTTP_' + status + ': usitc returned HTTP ' + status + ' — ' + detail);"
-        }
-      },
-      {
-        "id": "a6ceb3d7-76f1-4dd3-80d1-bdeda448e284",
-        "name": "Is Webhook on FedReg Error",
-        "type": "n8n-nodes-base.if",
-        "typeVersion": 2.2,
-        "position": [
-          944,
-          704
-        ],
-        "parameters": {
-          "conditions": {
-            "options": {
-              "caseSensitive": true,
-              "leftValue": "",
-              "typeValidation": "strict"
-            },
-            "conditions": [
-              {
-                "leftValue": "={{ Boolean($('Resolve Poll Configuration').item.json.is_webhook) }}",
-                "operator": {
-                  "type": "boolean",
-                  "operation": "true"
-                }
-              }
-            ],
-            "combinator": "and"
-          }
-        }
-      },
-      {
-        "id": "ac3cec62-5a05-43b7-a003-d6bb7fd0976f",
-        "name": "Respond FedReg Upstream Error (502)",
-        "type": "n8n-nodes-base.respondToWebhook",
-        "typeVersion": 1.5,
-        "position": [
-          1168,
-          608
-        ],
-        "parameters": {
-          "respondWith": "json",
-          "responseBody": "={{ JSON.stringify({ ok: false, error: 'upstream_api_error', source_api: 'federal_register', http_status: Number($('Fetch Federal Register Notices').item.json.statusCode || 502), message: String($('Fetch Federal Register Notices').item.json.body?.message || 'Federal Register API returned non-2xx'), snapshots_protected: true, error_trigger_dispatched: true, parent_execution_id: String($execution.id) }) }}",
-          "options": {
-            "responseCode": 502
-          }
-        }
-      },
-      {
-        "id": "05745434-3972-477a-8eb3-4a797b385874",
-        "name": "Raise FedReg Upstream Error",
-        "type": "n8n-nodes-base.code",
-        "typeVersion": 2,
-        "position": [
-          1392,
-          608
-        ],
-        "parameters": {
-          "mode": "runOnceForAllItems",
-          "language": "javaScript",
-          "jsCode": "const resp = $('Fetch Federal Register Notices').first().json || {};\nconst status = Number(resp.statusCode || 502);\nconst detail = String(resp.body?.message || resp.statusMessage || 'Upstream HTTP error');\nthrow new Error('UPSTREAM_HTTP_' + status + ': federal_register returned HTTP ' + status + ' — ' + detail);"
-        }
-      },
-      {
-        "id": "c5e8cf26-4c67-4659-97e5-c0b6b0e68375",
-        "name": "Raise Scheduled FedReg Upstream Error",
-        "type": "n8n-nodes-base.code",
-        "typeVersion": 2,
-        "position": [
-          1168,
-          800
-        ],
-        "parameters": {
-          "mode": "runOnceForAllItems",
-          "language": "javaScript",
-          "jsCode": "const resp = $('Fetch Federal Register Notices').first().json || {};\nconst status = Number(resp.statusCode || 502);\nconst detail = String(resp.body?.message || resp.statusMessage || 'Upstream HTTP error');\nthrow new Error('UPSTREAM_HTTP_' + status + ': federal_register returned HTTP ' + status + ' — ' + detail);"
-        }
-      }
-    ],
-    "connections": {
-      "Twice-Daily Tariff Watch Schedule": {
-        "main": [
-          [
-            {
-              "node": "Resolve Poll Configuration",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Resolve Poll Configuration": {
-        "main": [
-          [
-            {
-              "node": "Fetch Federal Register Notices",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Receive Tariff Poll Webhook": {
-        "main": [
-          [
-            {
-              "node": "Resolve Poll Configuration",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Fetch Federal Register Notices": {
-        "main": [
-          [
-            {
-              "node": "Is Federal Register HTTP 2xx",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Is Federal Register HTTP 2xx": {
-        "main": [
-          [
-            {
-              "node": "Fetch USITC HTS Duty Rates",
-              "type": "main",
-              "index": 0
-            }
-          ],
-          [
-            {
-              "node": "Is Webhook on FedReg Error",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Fetch USITC HTS Duty Rates": {
-        "main": [
-          [
-            {
-              "node": "Is USITC HTTP 2xx",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Is USITC HTTP 2xx": {
-        "main": [
-          [
-            {
-              "node": "Parse Upstream Trade API Payloads",
-              "type": "main",
-              "index": 0
-            }
-          ],
-          [
-            {
-              "node": "Is Webhook on USITC Error",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Parse Upstream Trade API Payloads": {
-        "main": [
-          [
-            {
-              "node": "Persist HTS Snapshots and Notices",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Persist HTS Snapshots and Notices": {
-        "main": [
-          [
-            {
-              "node": "Has New Notice or Snapshot to Match",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Has New Notice or Snapshot to Match": {
-        "main": [
-          [
-            {
-              "node": "Run HTS BOM Matcher Sub-Workflow",
-              "type": "main",
-              "index": 0
-            }
-          ],
-          [
-            {
-              "node": "Is Webhook Triggered (Dedup)",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Run HTS BOM Matcher Sub-Workflow": {
-        "main": [
-          [
-            {
-              "node": "Has Flagged PO Dollar Exposure",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Has Flagged PO Dollar Exposure": {
-        "main": [
-          [
-            {
-              "node": "Run HITL Customs Verification Sub-Workflow",
-              "type": "main",
-              "index": 0
-            }
-          ],
-          [
-            {
-              "node": "Is Webhook Triggered (Clean)",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Run HITL Customs Verification Sub-Workflow": {
-        "main": [
-          [
-            {
-              "node": "Is Webhook Triggered (Flagged)",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Is Webhook Triggered (Flagged)": {
-        "main": [
-          [
-            {
-              "node": "Respond Tariff Exposure Flagged",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Is Webhook Triggered (Clean)": {
-        "main": [
-          [
-            {
-              "node": "Respond Snapshot Persisted No Variance",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Is Webhook Triggered (Dedup)": {
-        "main": [
-          [
-            {
-              "node": "Respond Poll Deduplicated",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Is Webhook on USITC Error": {
-        "main": [
-          [
-            {
-              "node": "Respond USITC Upstream Error (502)",
-              "type": "main",
-              "index": 0
-            }
-          ],
-          [
-            {
-              "node": "Raise Scheduled USITC Upstream Error",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Respond USITC Upstream Error (502)": {
-        "main": [
-          [
-            {
-              "node": "Raise USITC Upstream Error",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Is Webhook on FedReg Error": {
-        "main": [
-          [
-            {
-              "node": "Respond FedReg Upstream Error (502)",
-              "type": "main",
-              "index": 0
-            }
-          ],
-          [
-            {
-              "node": "Raise Scheduled FedReg Upstream Error",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Respond FedReg Upstream Error (502)": {
-        "main": [
-          [
-            {
-              "node": "Raise FedReg Upstream Error",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
       }
     },
-    "settings": {
-      "executionOrder": "v1",
-      "availableInMCP": true,
-      "errorWorkflow": "mSQeb22eXZkt16UL"
-    },
-    "staticData": {
-      "node:Twice-Daily Tariff Watch Schedule": {
-        "recurrenceRules": [
-          null
-        ],
-        "recurrenceRuleSignatures": [
-          "hours:12"
-        ]
-      }
-    },
-    "meta": {
-      "aiBuilderAssisted": true,
-      "builderVariant": "mcp"
-    },
-    "nodeGroups": [
-      {
-        "id": "be89172b-0722-4f70-8931-a52661a7ca19",
-        "name": "Handle FedReg 403/5xx Error",
-        "nodeIds": [
-          "a6ceb3d7-76f1-4dd3-80d1-bdeda448e284",
-          "ac3cec62-5a05-43b7-a003-d6bb7fd0976f",
-          "05745434-3972-477a-8eb3-4a797b385874",
-          "c5e8cf26-4c67-4659-97e5-c0b6b0e68375"
-        ],
-        "description": "Responds HTTP 502 to webhook callers and raises error to Sub-WF 3 Error Trigger without touching snapshots."
-      },
-      {
-        "id": "54429be4-0a19-4f97-8d53-8672102ae680",
-        "name": "Handle USITC 403/5xx Error",
-        "nodeIds": [
-          "30ae73eb-8ef1-4ff4-b124-19a8d53c5dd5",
-          "e074a1e6-e981-46a6-a608-95becf4cf68a",
-          "32e6fbe1-14cb-4603-a96d-0de856611ef8",
-          "84b48d20-7b11-47d6-ba9f-38cf6347cc24"
-        ],
-        "description": "Responds HTTP 502 on USITC failure and triggers Sub-WF 3 Error Trigger backoff without corrupting snapshots."
-      },
-      {
-        "id": "045cb8a2-a3e4-45f4-ad78-8cad33c25e72",
-        "name": "Parse and Persist Trade Snapshots",
-        "nodeIds": [
-          "a429c49f-ee08-4a78-b3db-ff5d38686713",
-          "79103951-0c16-41fd-88af-8603d06758fa"
-        ],
-        "description": "Normalizes Federal Register and USITC JSON and persists deduplicated snapshots in proj10_tariff."
-      },
-      {
-        "id": "814dc9ee-fbb9-4a66-bc3d-df4285ce009c",
-        "name": "Dispatch Flagged Exposure HITL",
-        "nodeIds": [
-          "32d2189e-35a2-4107-895d-b3a6263bab6f",
-          "6aa6e845-0f52-4336-8fd2-6516496691c3",
-          "302f2e9b-2704-4086-91a7-3c650f110135"
-        ],
-        "description": "Invokes Sub-WF 2 HITL Customs Verification and responds HTTP 200 with exposure summary."
-      }
-    ],
-    "pinData": null,
-    "versionId": "3b0e8817-5ec8-42c2-9710-8fabcee5c89b",
-    "activeVersionId": "3b0e8817-5ec8-42c2-9710-8fabcee5c89b",
-    "versionCounter": 2,
-    "triggerCount": 2,
-    "sourceWorkflowId": null,
-    "tags": [
-      {
-        "updatedAt": "2026-11-26T06:45:38.169Z",
-        "createdAt": "2026-11-26T06:45:38.169Z",
-        "id": "abAJemiiMhRhEBAb",
-        "name": "orchestrator"
-      },
-      {
-        "updatedAt": "2026-11-26T08:04:46.536Z",
-        "createdAt": "2026-11-26T08:04:46.536Z",
-        "id": "syOhMIpXDzF6XjV7",
-        "name": "parent"
-      },
-      {
-        "updatedAt": "2026-11-26T15:48:27.391Z",
-        "createdAt": "2026-11-26T15:48:27.391Z",
-        "id": "Y2yKDZFC1hZ9tUlR",
-        "name": "proj10"
-      },
-      {
-        "updatedAt": "2026-11-26T15:48:27.396Z",
-        "createdAt": "2026-11-26T15:48:27.396Z",
-        "id": "vorKBERXIRZoBwN6",
-        "name": "tariff-ledger"
-      }
-    ],
-    "shared": [
-      {
-        "updatedAt": "2026-11-26T16:03:58.920Z",
-        "createdAt": "2026-11-26T16:03:58.920Z",
-        "role": "workflow:owner",
-        "workflowId": "S6YESE9ExrVcgbrO",
-        "projectId": "xijPJHRZH6z7wTq3",
-        "project": {
-          "updatedAt": "2026-11-26T02:47:41.107Z",
-          "createdAt": "2026-11-26T02:19:55.645Z",
-          "id": "xijPJHRZH6z7wTq3",
-          "name": "ameer hamza <ameerhamza.ec+10@gmail.com>",
-          "type": "personal",
-          "icon": null,
-          "description": null,
-          "customTelemetryTags": [],
-          "creatorId": "8820c1ff-f529-4ec8-8c96-81b320d0ac54"
+    {
+      "id": "a51defdb-4ed2-4a6a-98e3-9b2e70e9bbb3",
+      "name": "Is USITC HTTP 2xx",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1424,
+        288
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Number($('Fetch USITC HTS Duty Rates').item.json.statusCode || 0) >= 200 && Number($('Fetch USITC HTS Duty Rates').item.json.statusCode || 0) < 300 }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
         }
       }
-    ],
-    "versionMetadata": {
-      "name": "Initial version",
-      "description": "Created with 27 nodes: Twice-Daily Tariff Watch Schedule, Resolve Poll Configuration, Receive Tariff Poll Webhook, Fetch Federal Register Notices, Is Federal Register HTTP 2xx and 22 more"
+    },
+    {
+      "id": "a429c49f-ee08-4a78-b3db-ff5d38686713",
+      "name": "Parse Upstream Trade API Payloads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1696,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg = $('Resolve Poll Configuration').first().json;\nconst fedResp = $('Fetch Federal Register Notices').first().json || {};\nconst usitcResp = $('Fetch USITC HTS Duty Rates').first().json || {};\nconst fedBody = fedResp.body || {};\nconst rawNotices = Array.isArray(fedBody.results) ? fedBody.results : (Array.isArray(fedBody) ? fedBody : []);\nconst rawUsitc = Array.isArray(usitcResp.body) ? usitcResp.body : (Array.isArray(usitcResp.body?.results) ? usitcResp.body.results : []);\nconst parseRatePct = (txt) => {\n  const s = String(txt || '').trim();\n  if (!s || /^free$/i.test(s)) return '0.00';\n  const m = s.match(/(\\d+(?:\\.\\d+)?)\\s*%/);\n  if (m) return (Math.round(Number(m[1]) * 100) / 100).toFixed(2);\n  return '0.00';\n};\nlet carriedGeneralText = '';\nlet carriedRatePct = '0.00';\nconst snapshots = [];\nconst seenHts = new Set();\nfor (const row of rawUsitc) {\n  if (!row || typeof row !== 'object') continue;\n  const rawCode = String(row.htsno || '').trim();\n  const genTxt = String(row.general || '').trim();\n  if (genTxt) {\n    carriedGeneralText = genTxt;\n    carriedRatePct = parseRatePct(genTxt);\n  }\n  const digits = rawCode.replace(/[^0-9]/g, '');\n  if (!rawCode || digits.length < 4 || seenHts.has(rawCode)) continue;\n  seenHts.add(rawCode);\n  snapshots.push({\n    hts_code: rawCode,\n    hts_digits: digits,\n    hts_revision: cfg.hts_revision,\n    source_api: cfg.source_mode === 'mock' ? 'mock_trade_api' : 'usitc_live',\n    description: String(row.description || '').slice(0, 500),\n    general_rate_text: genTxt || carriedGeneralText || 'Free',\n    duty_rate_pct: genTxt ? parseRatePct(genTxt) : carriedRatePct,\n    special_rate_text: String(row.special || '').slice(0, 250),\n    column2_rate_text: String(row.other || '').slice(0, 100)\n  });\n  if (snapshots.length >= 15) break;\n}\nconst notices = [];\nfor (const doc of rawNotices.slice(0, 5)) {\n  if (!doc || typeof doc !== 'object') continue;\n  const docNum = String(doc.document_number || '').trim();\n  if (!docNum) continue;\n  const agencies = Array.isArray(doc.agencies) ? doc.agencies.map((a) => (typeof a === 'string' ? a : String(a.name || a.slug || ''))) : [];\n  const pubDate = String(doc.publication_date || '').slice(0, 10);\n  const effDate = String(doc.effective_on || doc.effective_date || pubDate || '').slice(0, 10);\n  const addPctNum = Number(doc.additional_duty_pct);\n  const addPct = Number.isFinite(addPctNum) && addPctNum > 0 ? (Math.round(addPctNum * 100) / 100).toFixed(2) : '0.00';\n  notices.push({\n    document_number: docNum,\n    title: String(doc.title || 'Federal Register Trade Notice').slice(0, 400),\n    notice_type: String(doc.type || 'Notice'),\n    agencies,\n    publication_date: pubDate,\n    effective_date: effDate,\n    abstract: String(doc.abstract || '').slice(0, 2000),\n    body_excerpt: String(doc.body_excerpt || doc.abstract || '').slice(0, 3000),\n    additional_duty_pct: addPct,\n    source_api: cfg.source_mode === 'mock' ? 'mock_trade_api' : 'federal_register_live',\n    source_url: String(doc.html_url || '')\n  });\n}\nconst primary = notices.length > 0 ? notices[0] : null;\nreturn [{\n  json: {\n    source_mode: cfg.source_mode,\n    hts_revision: cfg.hts_revision,\n    force_reprocess: cfg.force_reprocess,\n    is_webhook: cfg.is_webhook,\n    fedreg_http_status: Number(fedResp.statusCode || 200),\n    usitc_http_status: Number(usitcResp.statusCode || 200),\n    snapshots_count: snapshots.length,\n    notices_count: notices.length,\n    snapshots_json: JSON.stringify(snapshots),\n    notices_json: JSON.stringify(notices),\n    primary_document_number: primary ? primary.document_number : '',\n    primary_notice_title: primary ? primary.title : '',\n    primary_effective_date: primary ? primary.effective_date : '',\n    primary_notice_text: primary ? (primary.abstract + ' ' + primary.body_excerpt).trim() : '',\n    primary_additional_duty_pct: primary ? primary.additional_duty_pct : '0.00'\n  }\n}];"
+      }
+    },
+    {
+      "id": "79103951-0c16-41fd-88af-8603d06758fa",
+      "name": "Persist HTS Snapshots and Notices",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1920,
+        320
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH ins_snaps AS (INSERT INTO proj10_tariff.hts_rate_snapshots (hts_code, hts_digits, hts_revision, source_api, description, general_rate_text, duty_rate_pct, special_rate_text, column2_rate_text, raw_payload) SELECT s->>'hts_code', s->>'hts_digits', s->>'hts_revision', s->>'source_api', COALESCE(s->>'description', ''), COALESCE(s->>'general_rate_text', ''), COALESCE(NULLIF(s->>'duty_rate_pct', ''), '0.00')::numeric(6,2), COALESCE(s->>'special_rate_text', ''), COALESCE(s->>'column2_rate_text', ''), s FROM jsonb_array_elements($1::jsonb) AS s ON CONFLICT (hts_code, hts_revision) DO NOTHING RETURNING id, hts_code), ins_notices AS (INSERT INTO proj10_tariff.fedreg_notices (document_number, title, notice_type, agencies, publication_date, effective_date, abstract, body_excerpt, additional_duty_pct, source_api, source_url, raw_payload) SELECT n->>'document_number', n->>'title', COALESCE(n->>'notice_type', 'Notice'), COALESCE(n->'agencies', '[]'::jsonb), NULLIF(n->>'publication_date', '')::date, NULLIF(n->>'effective_date', '')::date, COALESCE(n->>'abstract', ''), COALESCE(n->>'body_excerpt', ''), COALESCE(NULLIF(n->>'additional_duty_pct', ''), '0.00')::numeric(6,2), COALESCE(n->>'source_api', 'federal_register_live'), COALESCE(n->>'source_url', ''), n FROM jsonb_array_elements($2::jsonb) AS n ON CONFLICT (document_number) DO NOTHING RETURNING id, document_number) SELECT (SELECT COUNT(*)::integer FROM ins_snaps) AS snapshots_inserted, (SELECT COUNT(*)::integer FROM ins_notices) AS notices_inserted, (SELECT COUNT(*)::integer FROM proj10_tariff.hts_rate_snapshots) AS total_snapshots_in_db, (SELECT COUNT(*)::integer FROM proj10_tariff.fedreg_notices) AS total_notices_in_db, EXISTS (SELECT 1 FROM ins_notices WHERE document_number = $3) AS primary_notice_is_new",
+        "options": {
+          "queryReplacement": "={{ [$('Parse Upstream Trade API Payloads').item.json.snapshots_json, $('Parse Upstream Trade API Payloads').item.json.notices_json, $('Parse Upstream Trade API Payloads').item.json.primary_document_number] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "Postgres"
+        }
+      }
+    },
+    {
+      "id": "010ea6b4-3cb0-4ad8-aec4-a7fb10f3fb2a",
+      "name": "Has New Notice or Snapshot to Match",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2176,
+        192
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($('Parse Upstream Trade API Payloads').item.json.primary_document_number) && (Boolean($('Persist HTS Snapshots and Notices').item.json.primary_notice_is_new) || Number($('Persist HTS Snapshots and Notices').item.json.snapshots_inserted || 0) > 0 || Boolean($('Parse Upstream Trade API Payloads').item.json.force_reprocess)) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "f273b1d8-56d4-4d9d-90b6-eff7f607e377",
+      "name": "Run HTS BOM Matcher Sub-Workflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2400,
+        96
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__SUB1_WORKFLOW_ID__"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "document_number": "={{ $('Parse Upstream Trade API Payloads').item.json.primary_document_number }}",
+            "notice_title": "={{ $('Parse Upstream Trade API Payloads').item.json.primary_notice_title }}",
+            "effective_date": "={{ $('Parse Upstream Trade API Payloads').item.json.primary_effective_date }}",
+            "notice_text": "={{ $('Parse Upstream Trade API Payloads').item.json.primary_notice_text }}",
+            "additional_duty_pct": "={{ $('Parse Upstream Trade API Payloads').item.json.primary_additional_duty_pct }}",
+            "hts_revision": "={{ $('Parse Upstream Trade API Payloads').item.json.hts_revision }}",
+            "source_mode": "={{ $('Parse Upstream Trade API Payloads').item.json.source_mode }}",
+            "usitc_rates_json": "={{ $('Parse Upstream Trade API Payloads').item.json.snapshots_json }}"
+          },
+          "schema": [
+            {
+              "id": "document_number",
+              "displayName": "document_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "notice_title",
+              "displayName": "notice_title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "effective_date",
+              "displayName": "effective_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "notice_text",
+              "displayName": "notice_text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "additional_duty_pct",
+              "displayName": "additional_duty_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "hts_revision",
+              "displayName": "hts_revision",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "source_mode",
+              "displayName": "source_mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "usitc_rates_json",
+              "displayName": "usitc_rates_json",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "3d8cf257-58c4-4873-9adc-d3c5e8a2733d",
+      "name": "Has Flagged PO Dollar Exposure",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2624,
+        96
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Number($('Run HTS BOM Matcher Sub-Workflow').item.json.flagged_count || 0) > 0 }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "32d2189e-35a2-4107-895d-b3a6263bab6f",
+      "name": "Run HITL Customs Verification Sub-Workflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2896,
+        128
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__SUB2_WORKFLOW_ID__"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "document_number": "={{ $('Run HTS BOM Matcher Sub-Workflow').item.json.document_number }}",
+            "notice_title": "={{ $('Parse Upstream Trade API Payloads').item.json.primary_notice_title }}",
+            "effective_date": "={{ $('Parse Upstream Trade API Payloads').item.json.primary_effective_date }}",
+            "exposures_json": "={{ JSON.stringify($('Run HTS BOM Matcher Sub-Workflow').item.json.exposures || []) }}"
+          },
+          "schema": [
+            {
+              "id": "document_number",
+              "displayName": "document_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "notice_title",
+              "displayName": "notice_title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "effective_date",
+              "displayName": "effective_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "exposures_json",
+              "displayName": "exposures_json",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "6aa6e845-0f52-4336-8fd2-6516496691c3",
+      "name": "Is Webhook Triggered (Flagged)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3120,
+        128
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($('Resolve Poll Configuration').item.json.is_webhook) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "302f2e9b-2704-4086-91a7-3c650f110135",
+      "name": "Respond Tariff Exposure Flagged",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        3344,
+        128
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, status: 'exposure_flagged', source_mode: $('Parse Upstream Trade API Payloads').item.json.source_mode, hts_revision: $('Parse Upstream Trade API Payloads').item.json.hts_revision, fedreg_http_status: $('Parse Upstream Trade API Payloads').item.json.fedreg_http_status, usitc_http_status: $('Parse Upstream Trade API Payloads').item.json.usitc_http_status, snapshots_inserted: $('Persist HTS Snapshots and Notices').item.json.snapshots_inserted, notices_inserted: $('Persist HTS Snapshots and Notices').item.json.notices_inserted, total_snapshots_in_db: $('Persist HTS Snapshots and Notices').item.json.total_snapshots_in_db, total_notices_in_db: $('Persist HTS Snapshots and Notices').item.json.total_notices_in_db, document_number: $('Run HTS BOM Matcher Sub-Workflow').item.json.document_number, extracted_hts_codes: $('Run HTS BOM Matcher Sub-Workflow').item.json.extracted_hts_codes, flagged_count: $('Run HTS BOM Matcher Sub-Workflow').item.json.flagged_count, total_dollar_variance: $('Run HTS BOM Matcher Sub-Workflow').item.json.total_dollar_variance, exposure_events: $('Run HITL Customs Verification Sub-Workflow').item.json.exposure_events || [], parent_execution_id: String($execution.id), matcher_execution_id: $('Run HTS BOM Matcher Sub-Workflow').item.json.matcher_execution_id, hitl_execution_id: $('Run HITL Customs Verification Sub-Workflow').item.json.sub2_execution_id }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "656f6dfb-06df-4455-9f4e-9482217694a3",
+      "name": "Is Webhook Triggered (Clean)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3008,
+        192
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($('Resolve Poll Configuration').item.json.is_webhook) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "f4a0e9e4-a40f-4983-8209-a66e2d2b8f66",
+      "name": "Respond Snapshot Persisted No Variance",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        3376,
+        192
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, status: 'snapshot_persisted_no_variance', source_mode: $('Parse Upstream Trade API Payloads').item.json.source_mode, hts_revision: $('Parse Upstream Trade API Payloads').item.json.hts_revision, fedreg_http_status: $('Parse Upstream Trade API Payloads').item.json.fedreg_http_status, usitc_http_status: $('Parse Upstream Trade API Payloads').item.json.usitc_http_status, snapshots_fetched: $('Parse Upstream Trade API Payloads').item.json.snapshots_count, notices_fetched: $('Parse Upstream Trade API Payloads').item.json.notices_count, snapshots_inserted: $('Persist HTS Snapshots and Notices').item.json.snapshots_inserted, notices_inserted: $('Persist HTS Snapshots and Notices').item.json.notices_inserted, total_snapshots_in_db: $('Persist HTS Snapshots and Notices').item.json.total_snapshots_in_db, total_notices_in_db: $('Persist HTS Snapshots and Notices').item.json.total_notices_in_db, document_number: $('Run HTS BOM Matcher Sub-Workflow').item.json.document_number, flagged_count: 0, total_dollar_variance: '0.00', parent_execution_id: String($execution.id), matcher_execution_id: $('Run HTS BOM Matcher Sub-Workflow').item.json.matcher_execution_id }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "b322f0a5-4a84-4f95-b1a3-86c7e2759fec",
+      "name": "Is Webhook Triggered (Dedup)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2400,
+        288
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($('Resolve Poll Configuration').item.json.is_webhook) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "0eb87701-5ebf-4981-9698-c3f05c61294b",
+      "name": "Respond Poll Deduplicated",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2624,
+        288
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, status: 'deduplicated_no_change', deduplicated: true, source_mode: $('Parse Upstream Trade API Payloads').item.json.source_mode, hts_revision: $('Parse Upstream Trade API Payloads').item.json.hts_revision, snapshots_inserted: $('Persist HTS Snapshots and Notices').item.json.snapshots_inserted, notices_inserted: $('Persist HTS Snapshots and Notices').item.json.notices_inserted, total_snapshots_in_db: $('Persist HTS Snapshots and Notices').item.json.total_snapshots_in_db, total_notices_in_db: $('Persist HTS Snapshots and Notices').item.json.total_notices_in_db, flagged_count: 0, parent_execution_id: String($execution.id) }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "30ae73eb-8ef1-4ff4-b124-19a8d53c5dd5",
+      "name": "Is Webhook on USITC Error",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1696,
+        608
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($('Resolve Poll Configuration').item.json.is_webhook) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "e074a1e6-e981-46a6-a608-95becf4cf68a",
+      "name": "Respond USITC Upstream Error (502)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1920,
+        512
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: 'upstream_api_error', source_api: 'usitc', http_status: Number($('Fetch USITC HTS Duty Rates').item.json.statusCode || 502), message: String($('Fetch USITC HTS Duty Rates').item.json.body?.message || 'USITC HTS REST API returned non-2xx'), snapshots_protected: true, error_trigger_dispatched: true, parent_execution_id: String($execution.id) }) }}",
+        "options": {
+          "responseCode": 502
+        }
+      }
+    },
+    {
+      "id": "32e6fbe1-14cb-4603-a96d-0de856611ef8",
+      "name": "Raise USITC Upstream Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2144,
+        512
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const resp = $('Fetch USITC HTS Duty Rates').first().json || {};\nconst status = Number(resp.statusCode || 502);\nconst detail = String(resp.body?.message || resp.statusMessage || 'Upstream HTTP error');\nthrow new Error('UPSTREAM_HTTP_' + status + ': usitc returned HTTP ' + status + ' — ' + detail);"
+      }
+    },
+    {
+      "id": "84b48d20-7b11-47d6-ba9f-38cf6347cc24",
+      "name": "Raise Scheduled USITC Upstream Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        704
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const resp = $('Fetch USITC HTS Duty Rates').first().json || {};\nconst status = Number(resp.statusCode || 502);\nconst detail = String(resp.body?.message || resp.statusMessage || 'Upstream HTTP error');\nthrow new Error('UPSTREAM_HTTP_' + status + ': usitc returned HTTP ' + status + ' — ' + detail);"
+      }
+    },
+    {
+      "id": "a6ceb3d7-76f1-4dd3-80d1-bdeda448e284",
+      "name": "Is Webhook on FedReg Error",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        944,
+        704
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($('Resolve Poll Configuration').item.json.is_webhook) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "ac3cec62-5a05-43b7-a003-d6bb7fd0976f",
+      "name": "Respond FedReg Upstream Error (502)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1168,
+        608
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: 'upstream_api_error', source_api: 'federal_register', http_status: Number($('Fetch Federal Register Notices').item.json.statusCode || 502), message: String($('Fetch Federal Register Notices').item.json.body?.message || 'Federal Register API returned non-2xx'), snapshots_protected: true, error_trigger_dispatched: true, parent_execution_id: String($execution.id) }) }}",
+        "options": {
+          "responseCode": 502
+        }
+      }
+    },
+    {
+      "id": "05745434-3972-477a-8eb3-4a797b385874",
+      "name": "Raise FedReg Upstream Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1392,
+        608
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const resp = $('Fetch Federal Register Notices').first().json || {};\nconst status = Number(resp.statusCode || 502);\nconst detail = String(resp.body?.message || resp.statusMessage || 'Upstream HTTP error');\nthrow new Error('UPSTREAM_HTTP_' + status + ': federal_register returned HTTP ' + status + ' — ' + detail);"
+      }
+    },
+    {
+      "id": "c5e8cf26-4c67-4659-97e5-c0b6b0e68375",
+      "name": "Raise Scheduled FedReg Upstream Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1168,
+        800
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const resp = $('Fetch Federal Register Notices').first().json || {};\nconst status = Number(resp.statusCode || 502);\nconst detail = String(resp.body?.message || resp.statusMessage || 'Upstream HTTP error');\nthrow new Error('UPSTREAM_HTTP_' + status + ': federal_register returned HTTP ' + status + ' — ' + detail);"
+      }
     }
+  ],
+  "connections": {
+    "Twice-Daily Tariff Watch Schedule": {
+      "main": [
+        [
+          {
+            "node": "Resolve Poll Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Poll Configuration": {
+      "main": [
+        [
+          {
+            "node": "Fetch Federal Register Notices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Receive Tariff Poll Webhook": {
+      "main": [
+        [
+          {
+            "node": "Resolve Poll Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Federal Register Notices": {
+      "main": [
+        [
+          {
+            "node": "Is Federal Register HTTP 2xx",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Federal Register HTTP 2xx": {
+      "main": [
+        [
+          {
+            "node": "Fetch USITC HTS Duty Rates",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Webhook on FedReg Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch USITC HTS Duty Rates": {
+      "main": [
+        [
+          {
+            "node": "Is USITC HTTP 2xx",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is USITC HTTP 2xx": {
+      "main": [
+        [
+          {
+            "node": "Parse Upstream Trade API Payloads",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Webhook on USITC Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Upstream Trade API Payloads": {
+      "main": [
+        [
+          {
+            "node": "Persist HTS Snapshots and Notices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Persist HTS Snapshots and Notices": {
+      "main": [
+        [
+          {
+            "node": "Has New Notice or Snapshot to Match",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has New Notice or Snapshot to Match": {
+      "main": [
+        [
+          {
+            "node": "Run HTS BOM Matcher Sub-Workflow",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Webhook Triggered (Dedup)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run HTS BOM Matcher Sub-Workflow": {
+      "main": [
+        [
+          {
+            "node": "Has Flagged PO Dollar Exposure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Flagged PO Dollar Exposure": {
+      "main": [
+        [
+          {
+            "node": "Run HITL Customs Verification Sub-Workflow",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Webhook Triggered (Clean)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run HITL Customs Verification Sub-Workflow": {
+      "main": [
+        [
+          {
+            "node": "Is Webhook Triggered (Flagged)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Webhook Triggered (Flagged)": {
+      "main": [
+        [
+          {
+            "node": "Respond Tariff Exposure Flagged",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Webhook Triggered (Clean)": {
+      "main": [
+        [
+          {
+            "node": "Respond Snapshot Persisted No Variance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Webhook Triggered (Dedup)": {
+      "main": [
+        [
+          {
+            "node": "Respond Poll Deduplicated",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Webhook on USITC Error": {
+      "main": [
+        [
+          {
+            "node": "Respond USITC Upstream Error (502)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Raise Scheduled USITC Upstream Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond USITC Upstream Error (502)": {
+      "main": [
+        [
+          {
+            "node": "Raise USITC Upstream Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Webhook on FedReg Error": {
+      "main": [
+        [
+          {
+            "node": "Respond FedReg Upstream Error (502)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Raise Scheduled FedReg Upstream Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond FedReg Upstream Error (502)": {
+      "main": [
+        [
+          {
+            "node": "Raise FedReg Upstream Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "__SUB3_WORKFLOW_ID__"
+  },
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "nodeGroups": [
+    {
+      "id": "be89172b-0722-4f70-8931-a52661a7ca19",
+      "name": "Handle FedReg 403/5xx Error",
+      "nodeIds": [
+        "a6ceb3d7-76f1-4dd3-80d1-bdeda448e284",
+        "ac3cec62-5a05-43b7-a003-d6bb7fd0976f",
+        "05745434-3972-477a-8eb3-4a797b385874",
+        "c5e8cf26-4c67-4659-97e5-c0b6b0e68375"
+      ],
+      "description": "Responds HTTP 502 to webhook callers and raises error to Sub-WF 3 Error Trigger without touching snapshots."
+    },
+    {
+      "id": "54429be4-0a19-4f97-8d53-8672102ae680",
+      "name": "Handle USITC 403/5xx Error",
+      "nodeIds": [
+        "30ae73eb-8ef1-4ff4-b124-19a8d53c5dd5",
+        "e074a1e6-e981-46a6-a608-95becf4cf68a",
+        "32e6fbe1-14cb-4603-a96d-0de856611ef8",
+        "84b48d20-7b11-47d6-ba9f-38cf6347cc24"
+      ],
+      "description": "Responds HTTP 502 on USITC failure and triggers Sub-WF 3 Error Trigger backoff without corrupting snapshots."
+    },
+    {
+      "id": "045cb8a2-a3e4-45f4-ad78-8cad33c25e72",
+      "name": "Parse and Persist Trade Snapshots",
+      "nodeIds": [
+        "a429c49f-ee08-4a78-b3db-ff5d38686713",
+        "79103951-0c16-41fd-88af-8603d06758fa"
+      ],
+      "description": "Normalizes Federal Register and USITC JSON and persists deduplicated snapshots in proj10_tariff."
+    },
+    {
+      "id": "814dc9ee-fbb9-4a66-bc3d-df4285ce009c",
+      "name": "Dispatch Flagged Exposure HITL",
+      "nodeIds": [
+        "32d2189e-35a2-4107-895d-b3a6263bab6f",
+        "6aa6e845-0f52-4336-8fd2-6516496691c3",
+        "302f2e9b-2704-4086-91a7-3c650f110135"
+      ],
+      "description": "Invokes Sub-WF 2 HITL Customs Verification and responds HTTP 200 with exposure summary."
+    }
+  ],
+  "pinData": null,
+  "sourceWorkflowId": null,
+  "tags": [
+    {
+      "name": "import-tariff-tracker"
+    },
+    {
+      "name": "parent"
+    }
+  ],
+  "versionMetadata": {
+    "name": "Initial version",
+    "description": "Created with 27 nodes: Twice-Daily Tariff Watch Schedule, Resolve Poll Configuration, Receive Tariff Poll Webhook, Fetch Federal Register Notices, Is Federal Register HTTP 2xx and 22 more"
   }
-]
+}

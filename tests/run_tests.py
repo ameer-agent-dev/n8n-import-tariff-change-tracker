@@ -28,6 +28,11 @@ Automatically writes tests/TEST_REPORT.md with real execution IDs, HTTP codes, a
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _HelperPath
+if str(_HelperPath(__file__).resolve().parent) not in _sys.path:
+    _sys.path.insert(0, str(_HelperPath(__file__).resolve().parent))
+import _env_helpers as _envh
 import datetime as dt
 import hashlib
 import json
@@ -45,7 +50,7 @@ REPO_DIR = TESTS_DIR.parent
 WORKSPACE_DIR = REPO_DIR.parent
 
 N8N_BASE = os.environ.get("N8N_BASE_URL", "http://localhost:5678").rstrip("/")
-MOCK_TRADE_API = os.environ.get("PROJ10_MOCK_TRADE_URL", "http://localhost:8110").rstrip("/")
+MOCK_TRADE_API = os.environ.get("PROJ10_MOCK_TRADE_HOST_URL", "http://localhost:8110").rstrip("/")
 MAILPIT_API = os.environ.get("MAILPIT_API_URL", "http://localhost:8025").rstrip("/")
 MOCK_SINK_API = os.environ.get("MOCK_SINK_URL", "http://localhost:8091").rstrip("/")
 SCHEMA = "proj10_tariff"
@@ -53,19 +58,7 @@ MINIO_BUCKET = "tariff-briefs"
 
 
 def _load_env_var(name: str) -> str:
-    val = os.environ.get(name, "").strip()
-    if val:
-        return val
-    for candidate in (REPO_DIR / ".env", WORKSPACE_DIR / ".shared.env"):
-        if candidate.exists():
-            for line in candidate.read_text(encoding="utf-8", errors="ignore").splitlines():
-                line = line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                k, v = line.split("=", 1)
-                if k.strip() == name:
-                    return v.strip().strip('"').strip("'")
-    return ""
+    return _envh.get_env(name)
 
 
 def _http_json(
@@ -95,14 +88,7 @@ def _http_json(
 
 
 def _psql(sql: str, db: str = "n8n_portfolio", tuples_only: bool = True) -> str:
-    flags = ["-U", "n8n_admin", "-d", db, "-v", "ON_ERROR_STOP=1"]
-    if tuples_only:
-        flags.extend(["-t", "-A"])
-    cmd = ["wsl", "-d", "Ubuntu", "--", "docker", "exec", "-i", "shared-postgres", "psql", *flags]
-    proc = subprocess.run(cmd, input=sql, text=True, capture_output=True, check=False)
-    if proc.returncode != 0:
-        raise RuntimeError(f"psql failed ({proc.returncode}): {proc.stderr.strip()}")
-    return proc.stdout.strip()
+    return _envh.psql_exec(sql, default_container="p10-postgres", db=db, tuples_only=tuples_only)
 
 
 def _psql_json(sql: str, db: str = "n8n_portfolio") -> list[dict[str, Any]]:
@@ -112,33 +98,13 @@ def _psql_json(sql: str, db: str = "n8n_portfolio") -> list[dict[str, Any]]:
 
 
 def _redis_cli(*args: str) -> str:
-    pw = _load_env_var("REDIS_PASSWORD")
-    cmd = ["wsl", "-d", "Ubuntu", "--", "docker", "exec"]
-    if pw:
-        cmd.extend(["-e", f"REDISCLI_AUTH={pw}"])
-    cmd.extend(["shared-redis", "redis-cli", "--no-auth-warning", *args])
-    proc = subprocess.run(cmd, text=True, capture_output=True, check=False)
-    if proc.returncode != 0:
-        raise RuntimeError(f"redis-cli failed ({proc.returncode}): {proc.stderr.strip()}")
-    return proc.stdout.strip()
+    return _envh.redis_cli(*args, default_container="p10-redis")
 
 
 def _minio_object_exists(bucket: str, key: str) -> bool:
-    safe_path = f"/data/{bucket}/{key}".replace("..", "")
-    cmd = [
-        "wsl",
-        "-d",
-        "Ubuntu",
-        "--",
-        "docker",
-        "exec",
-        "shared-minio",
-        "sh",
-        "-c",
-        f"test -e '{safe_path}' && echo FOUND || echo MISSING",
-    ]
-    proc = subprocess.run(cmd, text=True, capture_output=True, check=False)
-    return "FOUND" in proc.stdout
+    """Verify object exists in MinIO via authenticated S3 HTTP HEAD."""
+    exists, _ = _envh.s3_head_object(bucket, key)
+    return exists
 
 
 def _get_p10_sink_messages() -> list[dict[str, Any]]:

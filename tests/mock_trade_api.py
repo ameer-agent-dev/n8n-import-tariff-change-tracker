@@ -10,7 +10,8 @@ REAL USITC Harmonized Tariff Schedule REST API directly!
 
 import json
 import os
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 PORT = int(os.environ.get("PORT", "8110"))
@@ -19,6 +20,7 @@ FIXTURE_PATH = os.environ.get(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "section_232_fixture.json"),
 )
 
+STATE_LOCK = threading.Lock()
 STATE = {"mode": "normal"}
 
 MOCK_USITC_ROWS = [
@@ -96,16 +98,22 @@ class MockTradeHandler(BaseHTTPRequestHandler):
         qs = parse_qs(parsed.query)
 
         if path == "/health":
+            with STATE_LOCK:
+                mode = STATE["mode"]
             return self._send_json(
                 200,
-                {"status": "ok", "service": "proj10-mock-trade", "mode": STATE["mode"]},
+                {"status": "ok", "service": "proj10-mock-trade", "mode": mode},
             )
 
         if path == "/admin/mode":
-            return self._send_json(200, {"ok": True, "mode": STATE["mode"]})
+            with STATE_LOCK:
+                mode = STATE["mode"]
+            return self._send_json(200, {"ok": True, "mode": mode})
 
         if path == "/api/v1/documents.json":
-            if STATE["mode"] == "force_403":
+            with STATE_LOCK:
+                mode = STATE["mode"]
+            if mode == "force_403":
                 return self._send_json(
                     403,
                     {
@@ -114,7 +122,7 @@ class MockTradeHandler(BaseHTTPRequestHandler):
                         "message": "Simulated Federal Register API HTTP 403 Forbidden WAF/rate block",
                     },
                 )
-            if STATE["mode"] == "force_503":
+            if mode == "force_503":
                 return self._send_json(
                     503,
                     {
@@ -127,7 +135,9 @@ class MockTradeHandler(BaseHTTPRequestHandler):
             return self._send_json(200, fixture)
 
         if path == "/reststop/search":
-            if STATE["mode"] == "force_403":
+            with STATE_LOCK:
+                mode = STATE["mode"]
+            if mode == "force_403":
                 return self._send_json(
                     403,
                     {
@@ -136,7 +146,7 @@ class MockTradeHandler(BaseHTTPRequestHandler):
                         "message": "Simulated USITC HTS REST API HTTP 403 Forbidden block",
                     },
                 )
-            if STATE["mode"] == "force_503":
+            if mode == "force_503":
                 return self._send_json(
                     503,
                     {
@@ -152,9 +162,9 @@ class MockTradeHandler(BaseHTTPRequestHandler):
                     row
                     for row in MOCK_USITC_ROWS
                     if clean_kw in row["htsno"].replace(".", "")
-                    or row["htsno"].replace(".", "").startswith(clean_kw[:6])
+                    or (len(clean_kw) >= 6 and row["htsno"].replace(".", "").startswith(clean_kw[:6]))
                 ]
-                return self._send_json(200, matched if matched else MOCK_USITC_ROWS)
+                return self._send_json(200, matched)
             return self._send_json(200, MOCK_USITC_ROWS)
 
         return self._send_json(404, {"error": "not_found", "path": path})
@@ -174,13 +184,17 @@ class MockTradeHandler(BaseHTTPRequestHandler):
                     400,
                     {"ok": False, "error": "invalid_mode", "allowed": ["normal", "force_403", "force_503"]},
                 )
-            STATE["mode"] = mode
-            return self._send_json(200, {"ok": True, "mode": STATE["mode"]})
+            with STATE_LOCK:
+                STATE["mode"] = mode
+                current_mode = STATE["mode"]
+            return self._send_json(200, {"ok": True, "mode": current_mode})
 
         return self._send_json(404, {"error": "not_found", "path": parsed.path})
 
 
 if __name__ == "__main__":
-    server = HTTPServer(("0.0.0.0", PORT), MockTradeHandler)
-    print(f"[proj10-mock-trade] Listening on 0.0.0.0:{PORT} (mode={STATE['mode']})", flush=True)
+    server = ThreadingHTTPServer(("0.0.0.0", PORT), MockTradeHandler)
+    with STATE_LOCK:
+        initial_mode = STATE["mode"]
+    print(f"[proj10-mock-trade] Listening on 0.0.0.0:{PORT} (mode={initial_mode})", flush=True)
     server.serve_forever()

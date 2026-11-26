@@ -1,1123 +1,1067 @@
-Postgres 16 is outside the supported range and receives compatibility support only. Upgrade to Postgres 17 or newer.
-Acquiring database migration lock...
-[
-  {
-    "updatedAt": "2026-11-26T16:03:56.494Z",
-    "createdAt": "2026-11-26T15:52:17.585Z",
-    "id": "98hgmE5k9ylk7HHn",
-    "name": "Verify Tariff Exposure via HITL Customs Gate",
-    "description": "Logs flagged tariff exposures in proj10_tariff.exposure_events, fires urgent alerts, processes HITL /webhook/p10/verify & n8n Form decisions (confirm_applicable vs chapter99_exclusion), exports CSV to MinIO, and triggers Sub-WF 3 PDF briefs.",
-    "active": true,
-    "isArchived": false,
-    "nodes": [
-      {
-        "id": "f8f4cb83-1a66-4cfb-91f1-123276635c18",
-        "name": "When Called to Log Tariff Exposures",
-        "type": "n8n-nodes-base.executeWorkflowTrigger",
-        "typeVersion": 1.3,
-        "position": [
-          0,
-          0
-        ],
-        "parameters": {
-          "inputSource": "workflowInputs",
-          "workflowInputs": {
-            "values": [
-              {
-                "name": "document_number",
-                "type": "string"
-              },
-              {
-                "name": "notice_title",
-                "type": "string"
-              },
-              {
-                "name": "effective_date",
-                "type": "string"
-              },
-              {
-                "name": "exposures_json",
-                "type": "string"
-              }
-            ]
-          }
-        }
-      },
-      {
-        "id": "c10ca87a-5d89-490c-8915-d361e317329e",
-        "name": "Expand Flagged PO Exposures",
-        "type": "n8n-nodes-base.code",
-        "typeVersion": 2,
-        "position": [
-          272,
-          128
-        ],
-        "parameters": {
-          "mode": "runOnceForAllItems",
-          "language": "javaScript",
-          "jsCode": "const src = $('When Called to Log Tariff Exposures').first().json || {};\nconst docNum = String(src.document_number || 'UNKNOWN').trim();\nconst noticeTitle = String(src.notice_title || '').trim();\nconst effDate = String(src.effective_date || '').trim();\nlet rows = [];\ntry {\n  const parsed = JSON.parse(String(src.exposures_json || '[]'));\n  if (Array.isArray(parsed)) rows = parsed;\n} catch (e) {\n  rows = [];\n}\nconst cleanToken = (v) => String(v || '').replace(/[^A-Za-z0-9_-]/g, '');\nreturn rows.map((r) => ({\n  json: {\n    event_code: 'EXP-' + cleanToken(docNum) + '-' + cleanToken(r.po_number) + '-' + cleanToken(r.sku),\n    document_number: docNum,\n    notice_title: noticeTitle,\n    effective_date: effDate,\n    po_number: String(r.po_number || ''),\n    sku: String(r.sku || ''),\n    hts_code: String(r.hts_code || ''),\n    matched_hts_prefix: String(r.matched_hts_prefix || ''),\n    supplier_code: String(r.supplier_code || ''),\n    supplier_name: String(r.supplier_name || ''),\n    buyer_email: String(r.buyer_email || 'buyer-metals@local.test'),\n    po_value: String(r.po_value || '0.00'),\n    baseline_duty_rate_pct: String(r.baseline_duty_rate_pct || '0.00'),\n    new_duty_rate_pct: String(r.new_duty_rate_pct || '0.00'),\n    rate_delta_pct: String(r.rate_delta_pct || '0.00'),\n    baseline_duty_usd: String(r.baseline_duty_usd || '0.00'),\n    new_duty_usd: String(r.new_duty_usd || '0.00'),\n    dollar_variance: String(r.dollar_variance || '0.00')\n  }\n}));"
-        }
-      },
-      {
-        "id": "0f3300de-2e4c-4eab-9d5c-ec1f08d258ef",
-        "name": "Upsert Exposure Events in Postgres",
-        "type": "n8n-nodes-base.postgres",
-        "typeVersion": 2.8,
-        "position": [
-          496,
-          128
-        ],
-        "parameters": {
-          "operation": "executeQuery",
-          "query": "INSERT INTO proj10_tariff.exposure_events (event_code, document_number, notice_title, effective_date, po_number, sku, hts_code, matched_hts_prefix, supplier_code, supplier_name, buyer_email, po_value, baseline_duty_rate_pct, new_duty_rate_pct, rate_delta_pct, baseline_duty_usd, new_duty_usd, dollar_variance, status, metadata) VALUES ($1, $2, $3, NULLIF($4, '')::date, $5, $6, $7, $8, $9, $10, $11, $12::numeric(12,2), $13::numeric(6,2), $14::numeric(6,2), $15::numeric(6,2), $16::numeric(12,2), $17::numeric(12,2), $18::numeric(12,2), 'awaiting_verification', $19::jsonb) ON CONFLICT (event_code) DO UPDATE SET notice_title = EXCLUDED.notice_title, effective_date = EXCLUDED.effective_date, updated_at = NOW() RETURNING id, event_code, document_number, notice_title, to_char(effective_date, 'YYYY-MM-DD') AS effective_date, po_number, sku, hts_code, matched_hts_prefix, supplier_code, supplier_name, buyer_email, to_char(po_value, 'FM999999990.00') AS po_value, to_char(baseline_duty_rate_pct, 'FM999990.00') AS baseline_duty_rate_pct, to_char(new_duty_rate_pct, 'FM999990.00') AS new_duty_rate_pct, to_char(rate_delta_pct, 'FM999990.00') AS rate_delta_pct, to_char(baseline_duty_usd, 'FM999999990.00') AS baseline_duty_usd, to_char(new_duty_usd, 'FM999999990.00') AS new_duty_usd, to_char(dollar_variance, 'FM999999990.00') AS dollar_variance, status",
-          "options": {
-            "queryReplacement": "={{ [$('Expand Flagged PO Exposures').item.json.event_code, $('Expand Flagged PO Exposures').item.json.document_number, $('Expand Flagged PO Exposures').item.json.notice_title, $('Expand Flagged PO Exposures').item.json.effective_date, $('Expand Flagged PO Exposures').item.json.po_number, $('Expand Flagged PO Exposures').item.json.sku, $('Expand Flagged PO Exposures').item.json.hts_code, $('Expand Flagged PO Exposures').item.json.matched_hts_prefix, $('Expand Flagged PO Exposures').item.json.supplier_code, $('Expand Flagged PO Exposures').item.json.supplier_name, $('Expand Flagged PO Exposures').item.json.buyer_email, $('Expand Flagged PO Exposures').item.json.po_value, $('Expand Flagged PO Exposures').item.json.baseline_duty_rate_pct, $('Expand Flagged PO Exposures').item.json.new_duty_rate_pct, $('Expand Flagged PO Exposures').item.json.rate_delta_pct, $('Expand Flagged PO Exposures').item.json.baseline_duty_usd, $('Expand Flagged PO Exposures').item.json.new_duty_usd, $('Expand Flagged PO Exposures').item.json.dollar_variance, JSON.stringify({ verify_webhook: 'http://localhost:5678/webhook/p10/verify', verify_form_url: 'http://localhost:5678/form/p10/verify-form', logged_execution_id: String($execution.id) })] }}"
-          }
-        },
-        "credentials": {
-          "postgres": {
-            "id": "cred_shared_postgres_01",
-            "name": "Shared Local Postgres"
-          }
-        }
-      },
-      {
-        "id": "5249d027-720d-4f7a-8f46-978792bb9b4a",
-        "name": "Send Urgent Tariff Exposure Alert",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.5,
-        "position": [
-          720,
-          128
-        ],
-        "parameters": {
-          "method": "POST",
-          "url": "={{ ($env.SHARED_MOCK_SINK_URL || 'http://mock-sink:8091') + '/webhook/p10' }}",
-          "sendBody": true,
-          "contentType": "json",
-          "specifyBody": "json",
-          "jsonBody": "={{ JSON.stringify({ event: 'tariff_exposure_flagged', project: 'proj10_tariff', event_id: $('Upsert Exposure Events in Postgres').item.json.id, event_code: $('Upsert Exposure Events in Postgres').item.json.event_code, document_number: $('Upsert Exposure Events in Postgres').item.json.document_number, notice_title: $('Upsert Exposure Events in Postgres').item.json.notice_title, effective_date: $('Upsert Exposure Events in Postgres').item.json.effective_date, po_number: $('Upsert Exposure Events in Postgres').item.json.po_number, sku: $('Upsert Exposure Events in Postgres').item.json.sku, hts_code: $('Upsert Exposure Events in Postgres').item.json.hts_code, supplier_code: $('Upsert Exposure Events in Postgres').item.json.supplier_code, supplier_name: $('Upsert Exposure Events in Postgres').item.json.supplier_name, po_value: $('Upsert Exposure Events in Postgres').item.json.po_value, baseline_duty_rate_pct: $('Upsert Exposure Events in Postgres').item.json.baseline_duty_rate_pct, new_duty_rate_pct: $('Upsert Exposure Events in Postgres').item.json.new_duty_rate_pct, dollar_variance: $('Upsert Exposure Events in Postgres').item.json.dollar_variance, status: $('Upsert Exposure Events in Postgres').item.json.status, verify_webhook: 'http://localhost:5678/webhook/p10/verify', verify_form_url: 'http://localhost:5678/form/p10/verify-form', sub2_execution_id: String($execution.id), timestamp: $now.toISO() }) }}",
-          "options": {
-            "timeout": 8000
-          }
-        },
-        "retryOnFail": true,
-        "maxTries": 2,
-        "waitBetweenTries": 1000,
-        "onError": "continueRegularOutput"
-      },
-      {
-        "id": "98edc1ef-cfbd-4fed-ae28-2b4d6b5bc4f0",
-        "name": "Summarize Logged Exposure Events",
-        "type": "n8n-nodes-base.code",
-        "typeVersion": 2,
-        "position": [
-          944,
-          128
-        ],
-        "parameters": {
-          "mode": "runOnceForAllItems",
-          "language": "javaScript",
-          "jsCode": "const rows = $('Upsert Exposure Events in Postgres').all().map((i) => i.json).filter((r) => Boolean(r && r.id));\nconst toCents = (v) => Math.round((Number(v) || 0) * 100);\nlet totalCents = 0;\nfor (const r of rows) {\n  totalCents += toCents(r.dollar_variance);\n}\nreturn [{\n  json: {\n    ok: true,\n    logged_count: rows.length,\n    total_dollar_variance: (totalCents / 100).toFixed(2),\n    exposure_events: rows,\n    sub2_execution_id: String($execution.id)\n  }\n}];"
-        }
-      },
-      {
-        "id": "e93d28cf-9d83-444d-85c5-5fdd7018adca",
-        "name": "Receive Customs Verification Webhook",
-        "type": "n8n-nodes-base.webhook",
-        "typeVersion": 2.2,
-        "position": [
-          0,
-          608
-        ],
-        "parameters": {
-          "httpMethod": "POST",
-          "path": "p10/verify",
-          "authentication": "none",
-          "responseMode": "responseNode"
-        },
-        "webhookId": "7fe09ba7-ac70-4846-85a8-bf87397fc1b5"
-      },
-      {
-        "id": "22c9741b-2fd7-45cd-af38-b03c077cefe8",
-        "name": "Validate Customs Verification Payload",
-        "type": "n8n-nodes-base.set",
-        "typeVersion": 3.4,
-        "position": [
-          224,
-          608
-        ],
-        "parameters": {
-          "mode": "manual",
-          "includeOtherFields": false,
-          "assignments": {
-            "assignments": [
-              {
-                "id": "val",
-                "name": "validation",
-                "type": "object",
-                "value": "={{ (() => { const body = $('Receive Customs Verification Webhook').item.json.body || $('Receive Customs Verification Webhook').item.json || {}; const errors = []; const eventId = body.event_id !== undefined && body.event_id !== null && String(body.event_id).trim() !== '' ? Number(body.event_id) : 0; const eventCode = typeof body.event_code === 'string' ? body.event_code.trim() : ''; const decision = String(body.decision || '').trim().toLowerCase(); const ch99 = String(body.chapter99_code || '').trim(); const verifiedBy = String(body.verified_by || 'customs-broker').trim(); const notes = String(body.notes || '').trim(); if ((!Number.isInteger(eventId) || eventId <= 0) && !eventCode) errors.push({ field: 'event_id', issue: 'provide positive integer event_id or non-empty event_code' }); if (!['confirm_applicable', 'chapter99_exclusion'].includes(decision)) errors.push({ field: 'decision', issue: 'must be confirm_applicable or chapter99_exclusion' }); if (decision === 'chapter99_exclusion' && !/^99\\d{2}(?:\\.\\d{2}(?:\\.\\d{2})?)?$/.test(ch99)) errors.push({ field: 'chapter99_code', issue: 'valid Chapter 99 exclusion heading required (e.g. 9903.88.69)' }); return { valid: errors.length === 0, event_id: Number.isInteger(eventId) && eventId > 0 ? eventId : 0, event_code: eventCode, decision, chapter99_code: ch99, verified_by: verifiedBy, notes, details: errors, requiredSchema: { event_id: 'integer (or event_code string)', decision: 'confirm_applicable | chapter99_exclusion', chapter99_code: 'string e.g. 9903.88.69 (required for chapter99_exclusion)', verified_by: 'string (optional)', notes: 'string (optional)' } }; })() }}"
-              }
-            ]
-          }
-        }
-      },
-      {
-        "id": "ed9b4e81-68dd-4855-abe9-f8e9e29d5017",
-        "name": "Is Verification Payload Valid",
-        "type": "n8n-nodes-base.if",
-        "typeVersion": 2.2,
-        "position": [
-          448,
-          608
-        ],
-        "parameters": {
-          "conditions": {
-            "options": {
-              "caseSensitive": true,
-              "leftValue": "",
-              "typeValidation": "strict"
+{
+  "name": "[Import Tariff Tracker] 3. Customs Verification & Exclusion Gate",
+  "description": "Logs flagged tariff exposures in proj10_tariff.exposure_events, fires urgent alerts, processes HITL /webhook/p10/verify & n8n Form decisions (confirm_applicable vs chapter99_exclusion), exports CSV to MinIO, and triggers Sub-WF 3 PDF briefs.",
+  "active": false,
+  "nodes": [
+    {
+      "id": "f8f4cb83-1a66-4cfb-91f1-123276635c18",
+      "name": "When Called to Log Tariff Exposures",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "document_number",
+              "type": "string"
             },
-            "conditions": [
-              {
-                "leftValue": "={{ $('Validate Customs Verification Payload').item.json.validation.valid }}",
-                "operator": {
-                  "type": "boolean",
-                  "operation": "true"
-                }
-              }
-            ],
-            "combinator": "and"
-          }
-        }
-      },
-      {
-        "id": "f2ea6b19-5907-4a09-b46e-17a0fce96e91",
-        "name": "Apply Customs Decision in Postgres",
-        "type": "n8n-nodes-base.postgres",
-        "typeVersion": 2.8,
-        "position": [
-          672,
-          512
-        ],
-        "parameters": {
-          "operation": "executeQuery",
-          "query": "WITH target AS (SELECT * FROM proj10_tariff.exposure_events WHERE ($1::bigint > 0 AND id = $1::bigint) OR ($2 <> '' AND event_code = $2) LIMIT 1), upd AS (UPDATE proj10_tariff.exposure_events e SET status = CASE WHEN $3 = 'chapter99_exclusion' THEN 'excluded_ch99' ELSE 'confirmed_applicable' END, chapter99_code = CASE WHEN $3 = 'chapter99_exclusion' THEN $4 ELSE NULL END, new_duty_rate_pct = CASE WHEN $3 = 'chapter99_exclusion' THEN e.baseline_duty_rate_pct ELSE e.new_duty_rate_pct END, rate_delta_pct = CASE WHEN $3 = 'chapter99_exclusion' THEN 0.00::numeric(6,2) ELSE e.rate_delta_pct END, new_duty_usd = CASE WHEN $3 = 'chapter99_exclusion' THEN e.baseline_duty_usd ELSE e.new_duty_usd END, dollar_variance = CASE WHEN $3 = 'chapter99_exclusion' THEN 0.00::numeric(12,2) ELSE e.dollar_variance END, verified_by = $5, verification_notes = $6, verified_at = NOW(), metadata = e.metadata || jsonb_build_object('decision', $3, 'chapter99_code', NULLIF($4, ''), 'verified_by', $5, 'original_dollar_variance', to_char(e.dollar_variance, 'FM999999990.00'), 'original_new_duty_rate_pct', to_char(e.new_duty_rate_pct, 'FM999990.00'), 'verify_execution_id', $7), updated_at = NOW() FROM target t WHERE e.id = t.id RETURNING e.*) SELECT id, event_code, document_number, notice_title, to_char(effective_date, 'YYYY-MM-DD') AS effective_date, po_number, sku, hts_code, supplier_code, supplier_name, buyer_email, to_char(po_value, 'FM999999990.00') AS po_value, to_char(baseline_duty_rate_pct, 'FM999990.00') AS baseline_duty_rate_pct, to_char(new_duty_rate_pct, 'FM999990.00') AS new_duty_rate_pct, to_char(rate_delta_pct, 'FM999990.00') AS rate_delta_pct, to_char(baseline_duty_usd, 'FM999999990.00') AS baseline_duty_usd, to_char(new_duty_usd, 'FM999999990.00') AS new_duty_usd, to_char(dollar_variance, 'FM999999990.00') AS dollar_variance, status, COALESCE(chapter99_code, '') AS chapter99_code, COALESCE(verified_by, '') AS verified_by, COALESCE(verification_notes, '') AS verification_notes FROM upd",
-          "options": {
-            "queryReplacement": "={{ [$('Validate Customs Verification Payload').item.json.validation.event_id, $('Validate Customs Verification Payload').item.json.validation.event_code, $('Validate Customs Verification Payload').item.json.validation.decision, $('Validate Customs Verification Payload').item.json.validation.chapter99_code, $('Validate Customs Verification Payload').item.json.validation.verified_by, $('Validate Customs Verification Payload').item.json.validation.notes, String($execution.id)] }}"
-          }
-        },
-        "credentials": {
-          "postgres": {
-            "id": "cred_shared_postgres_01",
-            "name": "Shared Local Postgres"
-          }
-        },
-        "alwaysOutputData": true,
-        "onError": "continueErrorOutput"
-      },
-      {
-        "id": "1cf3206c-f93a-461d-99da-752817541b3c",
-        "name": "Exposure Event Found",
-        "type": "n8n-nodes-base.if",
-        "typeVersion": 2.2,
-        "position": [
-          896,
-          416
-        ],
-        "parameters": {
-          "conditions": {
-            "options": {
-              "caseSensitive": true,
-              "leftValue": "",
-              "typeValidation": "strict"
+            {
+              "name": "notice_title",
+              "type": "string"
             },
-            "conditions": [
-              {
-                "leftValue": "={{ Boolean($('Apply Customs Decision in Postgres').item.json.id) }}",
-                "operator": {
-                  "type": "boolean",
-                  "operation": "true"
-                }
-              }
-            ],
-            "combinator": "and"
-          }
-        }
-      },
-      {
-        "id": "b50acc9a-b377-4d48-9160-3f0d086d3bc6",
-        "name": "Is Confirmed Applicable",
-        "type": "n8n-nodes-base.if",
-        "typeVersion": 2.2,
-        "position": [
-          1120,
-          320
-        ],
-        "parameters": {
-          "conditions": {
-            "options": {
-              "caseSensitive": true,
-              "leftValue": "",
-              "typeValidation": "strict"
+            {
+              "name": "effective_date",
+              "type": "string"
             },
-            "conditions": [
-              {
-                "leftValue": "={{ $('Apply Customs Decision in Postgres').item.json.status }}",
-                "operator": {
-                  "type": "string",
-                  "operation": "equals"
-                },
-                "rightValue": "confirmed_applicable"
-              }
-            ],
-            "combinator": "and"
-          }
+            {
+              "name": "exposures_json",
+              "type": "string"
+            }
+          ]
         }
-      },
-      {
-        "id": "d1b092f2-4ce4-4855-9dee-dc8f0071c307",
-        "name": "Build Landed-Cost CSV Export",
-        "type": "n8n-nodes-base.code",
-        "typeVersion": 2,
-        "position": [
-          1392,
-          352
-        ],
-        "parameters": {
-          "mode": "runOnceForAllItems",
-          "language": "javaScript",
-          "jsCode": "const r = $('Apply Customs Decision in Postgres').first().json;\nconst csvEsc = (v) => '\"' + String(v === undefined || v === null ? '' : v).replace(/\"/g, '\"\"') + '\"';\nconst header = 'event_code,document_number,effective_date,po_number,sku,hts_code,supplier_code,supplier_name,po_value_usd,baseline_duty_rate_pct,new_duty_rate_pct,rate_delta_pct,baseline_duty_usd,new_duty_usd,dollar_variance_usd,status,verified_by';\nconst row = [r.event_code, r.document_number, r.effective_date, r.po_number, r.sku, r.hts_code, r.supplier_code, r.supplier_name, r.po_value, r.baseline_duty_rate_pct, r.new_duty_rate_pct, r.rate_delta_pct, r.baseline_duty_usd, r.new_duty_usd, r.dollar_variance, r.status, r.verified_by].map(csvEsc).join(',');\nconst safeCode = String(r.event_code || ('EV_' + r.id)).replace(/[^A-Za-z0-9_-]/g, '_');\nconst csvKey = 'exports/landed_cost_' + safeCode + '.csv';\nreturn [{\n  json: {\n    event_id: r.id,\n    event_code: r.event_code,\n    csv_minio_key: csvKey,\n    csv_content: header + '\\n' + row + '\\n'\n  }\n}];"
-        }
-      },
-      {
-        "id": "b43319a1-f560-4ec5-b482-93f7af976798",
-        "name": "Upload Landed-Cost CSV to MinIO",
-        "type": "n8n-nodes-base.s3",
-        "typeVersion": 1,
-        "position": [
-          1616,
-          352
-        ],
-        "parameters": {
-          "resource": "file",
-          "operation": "upload",
-          "bucketName": "tariff-briefs",
-          "binaryData": false,
-          "fileName": "={{ $('Build Landed-Cost CSV Export').item.json.csv_minio_key }}",
-          "fileContent": "={{ $('Build Landed-Cost CSV Export').item.json.csv_content }}"
-        },
-        "credentials": {
-          "s3": {
-            "id": "cred_shared_minio_s3_01",
-            "name": "Shared MinIO S3"
-          }
-        },
-        "retryOnFail": true,
-        "maxTries": 2,
-        "waitBetweenTries": 1000,
-        "onError": "continueRegularOutput"
-      },
-      {
-        "id": "4cecf849-be47-4f82-ac5d-24a3bf9ca50f",
-        "name": "Record CSV Archive Key in Postgres",
-        "type": "n8n-nodes-base.postgres",
-        "typeVersion": 2.8,
-        "position": [
-          1840,
-          352
-        ],
-        "parameters": {
-          "operation": "executeQuery",
-          "query": "UPDATE proj10_tariff.exposure_events SET csv_minio_key = $2, updated_at = NOW() WHERE id = $1::bigint RETURNING id, event_code, csv_minio_key",
-          "options": {
-            "queryReplacement": "={{ [$('Build Landed-Cost CSV Export').item.json.event_id, $('Build Landed-Cost CSV Export').item.json.csv_minio_key] }}"
-          }
-        },
-        "credentials": {
-          "postgres": {
-            "id": "cred_shared_postgres_01",
-            "name": "Shared Local Postgres"
-          }
-        }
-      },
-      {
-        "id": "e65670f2-1266-4128-b355-f011efe628b9",
-        "name": "Generate Supplier PDF Brief Sub-Workflow",
-        "type": "n8n-nodes-base.executeWorkflow",
-        "typeVersion": 1.4,
-        "position": [
-          2064,
-          352
-        ],
-        "parameters": {
-          "source": "database",
-          "workflowId": {
-            "__rl": true,
-            "mode": "id",
-            "value": "mSQeb22eXZkt16UL"
-          },
-          "mode": "once",
-          "options": {
-            "waitForSubWorkflow": true
-          },
-          "workflowInputs": {
-            "mappingMode": "defineBelow",
-            "value": {
-              "event_id": "={{ Number($('Apply Customs Decision in Postgres').item.json.id) }}",
-              "event_code": "={{ $('Apply Customs Decision in Postgres').item.json.event_code }}",
-              "document_number": "={{ $('Apply Customs Decision in Postgres').item.json.document_number }}",
-              "notice_title": "={{ $('Apply Customs Decision in Postgres').item.json.notice_title }}",
-              "effective_date": "={{ $('Apply Customs Decision in Postgres').item.json.effective_date || '' }}",
-              "supplier_code": "={{ $('Apply Customs Decision in Postgres').item.json.supplier_code }}",
-              "supplier_name": "={{ $('Apply Customs Decision in Postgres').item.json.supplier_name }}",
-              "buyer_email": "={{ $('Apply Customs Decision in Postgres').item.json.buyer_email }}",
-              "po_number": "={{ $('Apply Customs Decision in Postgres').item.json.po_number }}",
-              "sku": "={{ $('Apply Customs Decision in Postgres').item.json.sku }}",
-              "hts_code": "={{ $('Apply Customs Decision in Postgres').item.json.hts_code }}",
-              "po_value": "={{ $('Apply Customs Decision in Postgres').item.json.po_value }}",
-              "baseline_duty_rate_pct": "={{ $('Apply Customs Decision in Postgres').item.json.baseline_duty_rate_pct }}",
-              "new_duty_rate_pct": "={{ $('Apply Customs Decision in Postgres').item.json.new_duty_rate_pct }}",
-              "rate_delta_pct": "={{ $('Apply Customs Decision in Postgres').item.json.rate_delta_pct }}",
-              "baseline_duty_usd": "={{ $('Apply Customs Decision in Postgres').item.json.baseline_duty_usd }}",
-              "new_duty_usd": "={{ $('Apply Customs Decision in Postgres').item.json.new_duty_usd }}",
-              "dollar_variance": "={{ $('Apply Customs Decision in Postgres').item.json.dollar_variance }}",
-              "verified_by": "={{ $('Apply Customs Decision in Postgres').item.json.verified_by }}",
-              "csv_minio_key": "={{ $('Build Landed-Cost CSV Export').item.json.csv_minio_key }}"
-            },
-            "schema": [
-              {
-                "id": "event_id",
-                "displayName": "event_id",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "number"
-              },
-              {
-                "id": "event_code",
-                "displayName": "event_code",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "document_number",
-                "displayName": "document_number",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "notice_title",
-                "displayName": "notice_title",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "effective_date",
-                "displayName": "effective_date",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "supplier_code",
-                "displayName": "supplier_code",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "supplier_name",
-                "displayName": "supplier_name",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "buyer_email",
-                "displayName": "buyer_email",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "po_number",
-                "displayName": "po_number",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "sku",
-                "displayName": "sku",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "hts_code",
-                "displayName": "hts_code",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "po_value",
-                "displayName": "po_value",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "baseline_duty_rate_pct",
-                "displayName": "baseline_duty_rate_pct",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "new_duty_rate_pct",
-                "displayName": "new_duty_rate_pct",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "rate_delta_pct",
-                "displayName": "rate_delta_pct",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "baseline_duty_usd",
-                "displayName": "baseline_duty_usd",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "new_duty_usd",
-                "displayName": "new_duty_usd",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "dollar_variance",
-                "displayName": "dollar_variance",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "verified_by",
-                "displayName": "verified_by",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "csv_minio_key",
-                "displayName": "csv_minio_key",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              }
-            ]
-          }
-        }
-      },
-      {
-        "id": "39bd6b1e-07e6-4e84-88c6-c92080d13828",
-        "name": "Respond Exposure Confirmed and Brief Sent",
-        "type": "n8n-nodes-base.respondToWebhook",
-        "typeVersion": 1.5,
-        "position": [
-          2288,
-          352
-        ],
-        "parameters": {
-          "respondWith": "json",
-          "responseBody": "={{ JSON.stringify({ ok: true, decision: 'confirm_applicable', event_id: $('Apply Customs Decision in Postgres').item.json.id, event_code: $('Apply Customs Decision in Postgres').item.json.event_code, status: $('Generate Supplier PDF Brief Sub-Workflow').item.json.status || 'brief_dispatched', po_number: $('Apply Customs Decision in Postgres').item.json.po_number, sku: $('Apply Customs Decision in Postgres').item.json.sku, hts_code: $('Apply Customs Decision in Postgres').item.json.hts_code, supplier_code: $('Apply Customs Decision in Postgres').item.json.supplier_code, po_value: $('Apply Customs Decision in Postgres').item.json.po_value, dollar_variance: $('Apply Customs Decision in Postgres').item.json.dollar_variance, verified_by: $('Apply Customs Decision in Postgres').item.json.verified_by, csv_minio_key: $('Build Landed-Cost CSV Export').item.json.csv_minio_key, brief_pdf_minio_key: $('Generate Supplier PDF Brief Sub-Workflow').item.json.brief_pdf_minio_key, pdf_size_bytes: $('Generate Supplier PDF Brief Sub-Workflow').item.json.pdf_size_bytes, buyer_email: $('Generate Supplier PDF Brief Sub-Workflow').item.json.buyer_email, buyer_email_sent: Boolean($('Generate Supplier PDF Brief Sub-Workflow').item.json.buyer_email_sent), verify_execution_id: String($execution.id), brief_execution_id: $('Generate Supplier PDF Brief Sub-Workflow').item.json.brief_execution_id }) }}",
-          "options": {
-            "responseCode": 200
-          }
-        }
-      },
-      {
-        "id": "c33cc0bb-2e59-4449-ae36-18704ceb3dd9",
-        "name": "Notify Sink Chapter 99 Exclusion",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.5,
-        "position": [
-          1392,
-          544
-        ],
-        "parameters": {
-          "method": "POST",
-          "url": "={{ ($env.SHARED_MOCK_SINK_URL || 'http://mock-sink:8091') + '/webhook/p10' }}",
-          "sendBody": true,
-          "contentType": "json",
-          "specifyBody": "json",
-          "jsonBody": "={{ JSON.stringify({ event: 'tariff_exposure_excluded_ch99', project: 'proj10_tariff', event_id: $('Apply Customs Decision in Postgres').item.json.id, event_code: $('Apply Customs Decision in Postgres').item.json.event_code, po_number: $('Apply Customs Decision in Postgres').item.json.po_number, sku: $('Apply Customs Decision in Postgres').item.json.sku, hts_code: $('Apply Customs Decision in Postgres').item.json.hts_code, chapter99_code: $('Apply Customs Decision in Postgres').item.json.chapter99_code, dollar_variance: $('Apply Customs Decision in Postgres').item.json.dollar_variance, status: $('Apply Customs Decision in Postgres').item.json.status, verified_by: $('Apply Customs Decision in Postgres').item.json.verified_by, verify_execution_id: String($execution.id), timestamp: $now.toISO() }) }}",
-          "options": {
-            "timeout": 6000
-          }
-        },
-        "onError": "continueRegularOutput"
-      },
-      {
-        "id": "df863567-9992-4128-af77-69905a1b97b4",
-        "name": "Respond Chapter 99 Exclusion Applied",
-        "type": "n8n-nodes-base.respondToWebhook",
-        "typeVersion": 1.5,
-        "position": [
-          1616,
-          544
-        ],
-        "parameters": {
-          "respondWith": "json",
-          "responseBody": "={{ JSON.stringify({ ok: true, decision: 'chapter99_exclusion', event_id: $('Apply Customs Decision in Postgres').item.json.id, event_code: $('Apply Customs Decision in Postgres').item.json.event_code, status: $('Apply Customs Decision in Postgres').item.json.status, po_number: $('Apply Customs Decision in Postgres').item.json.po_number, sku: $('Apply Customs Decision in Postgres').item.json.sku, hts_code: $('Apply Customs Decision in Postgres').item.json.hts_code, chapter99_code: $('Apply Customs Decision in Postgres').item.json.chapter99_code, dollar_variance: $('Apply Customs Decision in Postgres').item.json.dollar_variance, verified_by: $('Apply Customs Decision in Postgres').item.json.verified_by, verify_execution_id: String($execution.id) }) }}",
-          "options": {
-            "responseCode": 200
-          }
-        }
-      },
-      {
-        "id": "74824512-b1f6-4150-8743-40a1616b07df",
-        "name": "Respond Exposure Not Found",
-        "type": "n8n-nodes-base.respondToWebhook",
-        "typeVersion": 1.5,
-        "position": [
-          1120,
-          512
-        ],
-        "parameters": {
-          "respondWith": "json",
-          "responseBody": "={{ JSON.stringify({ ok: false, error: 'not_found', message: 'Exposure event not found in proj10_tariff.exposure_events', event_id: $('Validate Customs Verification Payload').item.json.validation.event_id, event_code: $('Validate Customs Verification Payload').item.json.validation.event_code }) }}",
-          "options": {
-            "responseCode": 404
-          }
-        }
-      },
-      {
-        "id": "319e6460-69f4-41db-8c7f-285fc39a9d76",
-        "name": "Respond Verification Validation Error",
-        "type": "n8n-nodes-base.respondToWebhook",
-        "typeVersion": 1.5,
-        "position": [
-          672,
-          704
-        ],
-        "parameters": {
-          "respondWith": "json",
-          "responseBody": "={{ JSON.stringify({ ok: false, error: 'validation_error', message: 'Invalid customs verification payload', details: $('Validate Customs Verification Payload').item.json.validation.details, request_schema: $('Validate Customs Verification Payload').item.json.validation.requiredSchema }) }}",
-          "options": {
-            "responseCode": 400
-          }
-        }
-      },
-      {
-        "id": "69c25720-c7b5-4c65-9761-393cd773b09a",
-        "name": "Respond Verification DB Error",
-        "type": "n8n-nodes-base.respondToWebhook",
-        "typeVersion": 1.5,
-        "position": [
-          896,
-          608
-        ],
-        "parameters": {
-          "respondWith": "json",
-          "responseBody": "={{ JSON.stringify({ ok: false, error: 'database_error', message: String($json.error || 'Failed to update exposure_events'), execution_id: String($execution.id) }) }}",
-          "options": {
-            "responseCode": 500
-          }
-        }
-      },
-      {
-        "id": "e0e7225a-4b43-4359-919b-c9c3ba385f76",
-        "name": "Customs Broker Verification Form",
-        "type": "n8n-nodes-base.formTrigger",
-        "typeVersion": 2.6,
-        "position": [
-          0,
-          928
-        ],
-        "parameters": {
-          "authentication": "none",
-          "formTitle": "HTS Tariff Exposure Customs Verification",
-          "formDescription": "Confirm tariff applicability or apply an active Chapter 99 exclusion heading to zero out PO variance.",
-          "responseMode": "onReceived",
-          "formFields": {
-            "values": [
-              {
-                "fieldLabel": "Exposure Event Code",
-                "fieldName": "event_code",
-                "fieldType": "text",
-                "placeholder": "EXP-2026-SEC232-9001-PO-2026-1001-SKU-BOLT-M12",
-                "requiredField": true
-              },
-              {
-                "fieldLabel": "Customs Decision",
-                "fieldName": "decision",
-                "fieldType": "dropdown",
-                "requiredField": true,
-                "fieldOptions": {
-                  "values": [
-                    {
-                      "option": "confirm_applicable"
-                    },
-                    {
-                      "option": "chapter99_exclusion"
-                    }
-                  ]
-                }
-              },
-              {
-                "fieldLabel": "Chapter 99 Exclusion Code",
-                "fieldName": "chapter99_code",
-                "fieldType": "text",
-                "placeholder": "e.g. 9903.88.69 (required if excluded)",
-                "requiredField": false
-              },
-              {
-                "fieldLabel": "Verified By",
-                "fieldName": "verified_by",
-                "fieldType": "text",
-                "placeholder": "e.g. alex.customs",
-                "requiredField": true
-              },
-              {
-                "fieldLabel": "Verification Notes",
-                "fieldName": "notes",
-                "fieldType": "textarea",
-                "placeholder": "CBP ruling number or exclusion reference",
-                "requiredField": false
-              }
-            ]
-          },
-          "options": {
-            "path": "p10/verify-form",
-            "appendAttribution": false,
-            "buttonLabel": "Submit Customs Decision"
-          }
-        },
-        "webhookId": "adaf9f99-7e86-4a25-b22e-ce15de8ddcf6"
-      },
-      {
-        "id": "149fac08-6426-408d-97fd-081216f02755",
-        "name": "Apply Form Customs Decision",
-        "type": "n8n-nodes-base.postgres",
-        "typeVersion": 2.8,
-        "position": [
-          272,
-          1056
-        ],
-        "parameters": {
-          "operation": "executeQuery",
-          "query": "UPDATE proj10_tariff.exposure_events SET status = CASE WHEN $2 = 'chapter99_exclusion' THEN 'excluded_ch99' ELSE 'confirmed_applicable' END, chapter99_code = CASE WHEN $2 = 'chapter99_exclusion' THEN NULLIF($3, '') ELSE NULL END, new_duty_rate_pct = CASE WHEN $2 = 'chapter99_exclusion' THEN baseline_duty_rate_pct ELSE new_duty_rate_pct END, rate_delta_pct = CASE WHEN $2 = 'chapter99_exclusion' THEN 0.00::numeric(6,2) ELSE rate_delta_pct END, new_duty_usd = CASE WHEN $2 = 'chapter99_exclusion' THEN baseline_duty_usd ELSE new_duty_usd END, dollar_variance = CASE WHEN $2 = 'chapter99_exclusion' THEN 0.00::numeric(12,2) ELSE dollar_variance END, verified_by = $4, verification_notes = $5, verified_at = NOW(), metadata = metadata || jsonb_build_object('resolved_via', 'n8n_form', 'decision', $2, 'chapter99_code', NULLIF($3, '')), updated_at = NOW() WHERE event_code = $1 RETURNING id, event_code, status, COALESCE(chapter99_code, '') AS chapter99_code, to_char(dollar_variance, 'FM999999990.00') AS dollar_variance",
-          "options": {
-            "queryReplacement": "={{ [String($json.event_code || '').trim(), String($json.decision || 'confirm_applicable').trim().toLowerCase(), String($json.chapter99_code || '').trim(), String($json.verified_by || 'form-broker').trim(), String($json.notes || '').trim()] }}"
-          }
-        },
-        "credentials": {
-          "postgres": {
-            "id": "cred_shared_postgres_01",
-            "name": "Shared Local Postgres"
-          }
-        }
-      },
-      {
-        "id": "102d0fca-6cc4-4200-b10e-a47430269b51",
-        "name": "Notify Sink Form Customs Decision",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.5,
-        "position": [
-          496,
-          1056
-        ],
-        "parameters": {
-          "method": "POST",
-          "url": "={{ ($env.SHARED_MOCK_SINK_URL || 'http://mock-sink:8091') + '/webhook/p10' }}",
-          "sendBody": true,
-          "contentType": "json",
-          "specifyBody": "json",
-          "jsonBody": "={{ JSON.stringify({ event: 'tariff_exposure_form_verified', project: 'proj10_tariff', event_id: $json.id || null, event_code: $json.event_code || '', status: $json.status || '', chapter99_code: $json.chapter99_code || '', dollar_variance: $json.dollar_variance || '0.00', timestamp: $now.toISO() }) }}",
-          "options": {
-            "timeout": 6000
-          }
-        },
-        "onError": "continueRegularOutput"
-      }
-    ],
-    "connections": {
-      "When Called to Log Tariff Exposures": {
-        "main": [
-          [
-            {
-              "node": "Expand Flagged PO Exposures",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Expand Flagged PO Exposures": {
-        "main": [
-          [
-            {
-              "node": "Upsert Exposure Events in Postgres",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Upsert Exposure Events in Postgres": {
-        "main": [
-          [
-            {
-              "node": "Send Urgent Tariff Exposure Alert",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Send Urgent Tariff Exposure Alert": {
-        "main": [
-          [
-            {
-              "node": "Summarize Logged Exposure Events",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Receive Customs Verification Webhook": {
-        "main": [
-          [
-            {
-              "node": "Validate Customs Verification Payload",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Validate Customs Verification Payload": {
-        "main": [
-          [
-            {
-              "node": "Is Verification Payload Valid",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Is Verification Payload Valid": {
-        "main": [
-          [
-            {
-              "node": "Apply Customs Decision in Postgres",
-              "type": "main",
-              "index": 0
-            }
-          ],
-          [
-            {
-              "node": "Respond Verification Validation Error",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Apply Customs Decision in Postgres": {
-        "main": [
-          [
-            {
-              "node": "Exposure Event Found",
-              "type": "main",
-              "index": 0
-            }
-          ],
-          [
-            {
-              "node": "Respond Verification DB Error",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Exposure Event Found": {
-        "main": [
-          [
-            {
-              "node": "Is Confirmed Applicable",
-              "type": "main",
-              "index": 0
-            }
-          ],
-          [
-            {
-              "node": "Respond Exposure Not Found",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Is Confirmed Applicable": {
-        "main": [
-          [
-            {
-              "node": "Build Landed-Cost CSV Export",
-              "type": "main",
-              "index": 0
-            }
-          ],
-          [
-            {
-              "node": "Notify Sink Chapter 99 Exclusion",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Build Landed-Cost CSV Export": {
-        "main": [
-          [
-            {
-              "node": "Upload Landed-Cost CSV to MinIO",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Upload Landed-Cost CSV to MinIO": {
-        "main": [
-          [
-            {
-              "node": "Record CSV Archive Key in Postgres",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Record CSV Archive Key in Postgres": {
-        "main": [
-          [
-            {
-              "node": "Generate Supplier PDF Brief Sub-Workflow",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Generate Supplier PDF Brief Sub-Workflow": {
-        "main": [
-          [
-            {
-              "node": "Respond Exposure Confirmed and Brief Sent",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Notify Sink Chapter 99 Exclusion": {
-        "main": [
-          [
-            {
-              "node": "Respond Chapter 99 Exclusion Applied",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Customs Broker Verification Form": {
-        "main": [
-          [
-            {
-              "node": "Apply Form Customs Decision",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Apply Form Customs Decision": {
-        "main": [
-          [
-            {
-              "node": "Notify Sink Form Customs Decision",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
       }
     },
-    "settings": {
-      "executionOrder": "v1",
-      "availableInMCP": true,
-      "errorWorkflow": "mSQeb22eXZkt16UL"
-    },
-    "staticData": null,
-    "meta": {
-      "aiBuilderAssisted": true,
-      "builderVariant": "mcp"
-    },
-    "nodeGroups": [
-      {
-        "id": "5f9032cf-9b69-429a-8aee-92c703d6ca57",
-        "name": "Log Flagged Exposures and Alert",
-        "nodeIds": [
-          "c10ca87a-5d89-490c-8915-d361e317329e",
-          "0f3300de-2e4c-4eab-9d5c-ec1f08d258ef",
-          "5249d027-720d-4f7a-8f46-978792bb9b4a",
-          "98edc1ef-cfbd-4fed-ae28-2b4d6b5bc4f0"
-        ],
-        "description": "Persists awaiting_verification rows in exposure_events and fires urgent PO dollar-impact alerts."
-      },
-      {
-        "id": "0af444bc-593c-475b-8b5c-e7e0c6dc86d1",
-        "name": "Export CSV and Dispatch PDF Brief",
-        "nodeIds": [
-          "d1b092f2-4ce4-4855-9dee-dc8f0071c307",
-          "b43319a1-f560-4ec5-b482-93f7af976798",
-          "4cecf849-be47-4f82-ac5d-24a3bf9ca50f",
-          "e65670f2-1266-4128-b355-f011efe628b9",
-          "39bd6b1e-07e6-4e84-88c6-c92080d13828"
-        ],
-        "description": "Writes confirmed landed-cost CSV to MinIO tariff-briefs and triggers Sub-WF 3 Gotenberg PDF delivery."
-      },
-      {
-        "id": "363efdd3-8502-45d2-ae0e-15841b00b7ad",
-        "name": "Apply Chapter 99 Exclusion",
-        "nodeIds": [
-          "c33cc0bb-2e59-4449-ae36-18704ceb3dd9",
-          "df863567-9992-4128-af77-69905a1b97b4"
-        ],
-        "description": "Notifies sink of zeroed Chapter 99 exclusion override and responds HTTP 200."
-      },
-      {
-        "id": "99d29541-686d-4bac-a174-f5ed0cfbb3a8",
-        "name": "Process Native n8n Form Decision",
-        "nodeIds": [
-          "149fac08-6426-408d-97fd-081216f02755",
-          "102d0fca-6cc4-4200-b10e-a47430269b51"
-        ],
-        "description": "Applies human customs broker decisions submitted via /form/p10/verify-form."
+    {
+      "id": "c10ca87a-5d89-490c-8915-d361e317329e",
+      "name": "Expand Flagged PO Exposures",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const src = $('When Called to Log Tariff Exposures').first().json || {};\nconst docNum = String(src.document_number || 'UNKNOWN').trim();\nconst noticeTitle = String(src.notice_title || '').trim();\nconst effDate = String(src.effective_date || '').trim();\nlet rows = [];\ntry {\n  const parsed = JSON.parse(String(src.exposures_json || '[]'));\n  if (Array.isArray(parsed)) rows = parsed;\n} catch (e) {\n  rows = [];\n}\nconst cleanToken = (v) => String(v || '').replace(/[^A-Za-z0-9_-]/g, '');\nreturn rows.map((r) => ({\n  json: {\n    event_code: 'EXP-' + cleanToken(docNum) + '-' + cleanToken(r.po_number) + '-' + cleanToken(r.sku),\n    document_number: docNum,\n    notice_title: noticeTitle,\n    effective_date: effDate,\n    po_number: String(r.po_number || ''),\n    sku: String(r.sku || ''),\n    hts_code: String(r.hts_code || ''),\n    matched_hts_prefix: String(r.matched_hts_prefix || ''),\n    supplier_code: String(r.supplier_code || ''),\n    supplier_name: String(r.supplier_name || ''),\n    buyer_email: String(r.buyer_email || 'buyer-metals@local.test'),\n    po_value: String(r.po_value || '0.00'),\n    baseline_duty_rate_pct: String(r.baseline_duty_rate_pct || '0.00'),\n    new_duty_rate_pct: String(r.new_duty_rate_pct || '0.00'),\n    rate_delta_pct: String(r.rate_delta_pct || '0.00'),\n    baseline_duty_usd: String(r.baseline_duty_usd || '0.00'),\n    new_duty_usd: String(r.new_duty_usd || '0.00'),\n    dollar_variance: String(r.dollar_variance || '0.00')\n  }\n}));"
       }
-    ],
-    "pinData": null,
-    "versionId": "8d2d6362-e0c8-407e-a782-9d4731a8c2eb",
-    "activeVersionId": "8d2d6362-e0c8-407e-a782-9d4731a8c2eb",
-    "versionCounter": 2,
-    "triggerCount": 2,
-    "sourceWorkflowId": null,
-    "tags": [
-      {
-        "updatedAt": "2026-11-26T04:00:15.445Z",
-        "createdAt": "2026-11-26T04:00:15.445Z",
-        "id": "xPDPA8oc8k6z2tyT",
-        "name": "subworkflow"
+    },
+    {
+      "id": "0f3300de-2e4c-4eab-9d5c-ec1f08d258ef",
+      "name": "Upsert Exposure Events in Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        496,
+        128
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO proj10_tariff.exposure_events (event_code, document_number, notice_title, effective_date, po_number, sku, hts_code, matched_hts_prefix, supplier_code, supplier_name, buyer_email, po_value, baseline_duty_rate_pct, new_duty_rate_pct, rate_delta_pct, baseline_duty_usd, new_duty_usd, dollar_variance, status, metadata) VALUES ($1, $2, $3, NULLIF($4, '')::date, $5, $6, $7, $8, $9, $10, $11, $12::numeric(12,2), $13::numeric(6,2), $14::numeric(6,2), $15::numeric(6,2), $16::numeric(12,2), $17::numeric(12,2), $18::numeric(12,2), 'awaiting_verification', $19::jsonb) ON CONFLICT (event_code) DO UPDATE SET notice_title = EXCLUDED.notice_title, effective_date = EXCLUDED.effective_date, updated_at = NOW() RETURNING id, event_code, document_number, notice_title, to_char(effective_date, 'YYYY-MM-DD') AS effective_date, po_number, sku, hts_code, matched_hts_prefix, supplier_code, supplier_name, buyer_email, to_char(po_value, 'FM999999990.00') AS po_value, to_char(baseline_duty_rate_pct, 'FM999990.00') AS baseline_duty_rate_pct, to_char(new_duty_rate_pct, 'FM999990.00') AS new_duty_rate_pct, to_char(rate_delta_pct, 'FM999990.00') AS rate_delta_pct, to_char(baseline_duty_usd, 'FM999999990.00') AS baseline_duty_usd, to_char(new_duty_usd, 'FM999999990.00') AS new_duty_usd, to_char(dollar_variance, 'FM999999990.00') AS dollar_variance, status",
+        "options": {
+          "queryReplacement": "={{ [$('Expand Flagged PO Exposures').item.json.event_code, $('Expand Flagged PO Exposures').item.json.document_number, $('Expand Flagged PO Exposures').item.json.notice_title, $('Expand Flagged PO Exposures').item.json.effective_date, $('Expand Flagged PO Exposures').item.json.po_number, $('Expand Flagged PO Exposures').item.json.sku, $('Expand Flagged PO Exposures').item.json.hts_code, $('Expand Flagged PO Exposures').item.json.matched_hts_prefix, $('Expand Flagged PO Exposures').item.json.supplier_code, $('Expand Flagged PO Exposures').item.json.supplier_name, $('Expand Flagged PO Exposures').item.json.buyer_email, $('Expand Flagged PO Exposures').item.json.po_value, $('Expand Flagged PO Exposures').item.json.baseline_duty_rate_pct, $('Expand Flagged PO Exposures').item.json.new_duty_rate_pct, $('Expand Flagged PO Exposures').item.json.rate_delta_pct, $('Expand Flagged PO Exposures').item.json.baseline_duty_usd, $('Expand Flagged PO Exposures').item.json.new_duty_usd, $('Expand Flagged PO Exposures').item.json.dollar_variance, JSON.stringify({ verify_webhook: (($env.N8N_BASE_URL || $env.WEBHOOK_URL || 'http://n8n:5678').replace(/\\/+$/, '') + '/webhook/p10/verify'), verify_form_url: (($env.N8N_BASE_URL || $env.WEBHOOK_URL || 'http://n8n:5678').replace(/\\/+$/, '') + '/form/p10/verify-form'), logged_execution_id: String($execution.id) })] }}"
+        }
       },
-      {
-        "updatedAt": "2026-11-26T08:04:44.817Z",
-        "createdAt": "2026-11-26T08:04:44.817Z",
-        "id": "eUBlaWM3SI3t2IPe",
-        "name": "hitl"
-      },
-      {
-        "updatedAt": "2026-11-26T15:48:27.391Z",
-        "createdAt": "2026-11-26T15:48:27.391Z",
-        "id": "Y2yKDZFC1hZ9tUlR",
-        "name": "proj10"
-      },
-      {
-        "updatedAt": "2026-11-26T15:48:27.396Z",
-        "createdAt": "2026-11-26T15:48:27.396Z",
-        "id": "vorKBERXIRZoBwN6",
-        "name": "tariff-ledger"
-      }
-    ],
-    "shared": [
-      {
-        "updatedAt": "2026-11-26T15:52:17.585Z",
-        "createdAt": "2026-11-26T15:52:17.585Z",
-        "role": "workflow:owner",
-        "workflowId": "98hgmE5k9ylk7HHn",
-        "projectId": "xijPJHRZH6z7wTq3",
-        "project": {
-          "updatedAt": "2026-11-26T02:47:41.107Z",
-          "createdAt": "2026-11-26T02:19:55.645Z",
-          "id": "xijPJHRZH6z7wTq3",
-          "name": "ameer hamza <ameerhamza.ec+10@gmail.com>",
-          "type": "personal",
-          "icon": null,
-          "description": null,
-          "customTelemetryTags": [],
-          "creatorId": "8820c1ff-f529-4ec8-8c96-81b320d0ac54"
+      "credentials": {
+        "postgres": {
+          "name": "Postgres"
         }
       }
-    ],
-    "versionMetadata": {
-      "name": "Initial version",
-      "description": "Created with 24 nodes: When Called to Log Tariff Exposures, Expand Flagged PO Exposures, Upsert Exposure Events in Postgres, Send Urgent Tariff Exposure Alert, Summarize Logged Exposure Events and 19 more"
+    },
+    {
+      "id": "5249d027-720d-4f7a-8f46-978792bb9b4a",
+      "name": "Send Urgent Tariff Exposure Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        720,
+        128
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SHARED_MOCK_SINK_URL || 'http://mock-sink:8091') + '/webhook/p10' }}",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event: 'tariff_exposure_flagged', project: 'proj10_tariff', event_id: $('Upsert Exposure Events in Postgres').item.json.id, event_code: $('Upsert Exposure Events in Postgres').item.json.event_code, document_number: $('Upsert Exposure Events in Postgres').item.json.document_number, notice_title: $('Upsert Exposure Events in Postgres').item.json.notice_title, effective_date: $('Upsert Exposure Events in Postgres').item.json.effective_date, po_number: $('Upsert Exposure Events in Postgres').item.json.po_number, sku: $('Upsert Exposure Events in Postgres').item.json.sku, hts_code: $('Upsert Exposure Events in Postgres').item.json.hts_code, supplier_code: $('Upsert Exposure Events in Postgres').item.json.supplier_code, supplier_name: $('Upsert Exposure Events in Postgres').item.json.supplier_name, po_value: $('Upsert Exposure Events in Postgres').item.json.po_value, baseline_duty_rate_pct: $('Upsert Exposure Events in Postgres').item.json.baseline_duty_rate_pct, new_duty_rate_pct: $('Upsert Exposure Events in Postgres').item.json.new_duty_rate_pct, dollar_variance: $('Upsert Exposure Events in Postgres').item.json.dollar_variance, status: $('Upsert Exposure Events in Postgres').item.json.status, verify_webhook: (($env.N8N_BASE_URL || $env.WEBHOOK_URL || 'http://n8n:5678').replace(/\\/+$/, '') + '/webhook/p10/verify'), verify_form_url: (($env.N8N_BASE_URL || $env.WEBHOOK_URL || 'http://n8n:5678').replace(/\\/+$/, '') + '/form/p10/verify-form'), sub2_execution_id: String($execution.id), timestamp: $now.toISO() }) }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "98edc1ef-cfbd-4fed-ae28-2b4d6b5bc4f0",
+      "name": "Summarize Logged Exposure Events",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        944,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const rows = $('Upsert Exposure Events in Postgres').all().map((i) => i.json).filter((r) => Boolean(r && r.id));\nconst toCents = (v) => Math.round((Number(v) || 0) * 100);\nlet totalCents = 0;\nfor (const r of rows) {\n  totalCents += toCents(r.dollar_variance);\n}\nreturn [{\n  json: {\n    ok: true,\n    logged_count: rows.length,\n    total_dollar_variance: (totalCents / 100).toFixed(2),\n    exposure_events: rows,\n    sub2_execution_id: String($execution.id)\n  }\n}];"
+      }
+    },
+    {
+      "id": "e93d28cf-9d83-444d-85c5-5fdd7018adca",
+      "name": "Receive Customs Verification Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        608
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "p10/verify",
+        "authentication": "none",
+        "responseMode": "responseNode"
+      },
+      "webhookId": "7fe09ba7-ac70-4846-85a8-bf87397fc1b5"
+    },
+    {
+      "id": "22c9741b-2fd7-45cd-af38-b03c077cefe8",
+      "name": "Validate Customs Verification Payload",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        224,
+        608
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "val",
+              "name": "validation",
+              "type": "object",
+              "value": "={{ (() => { const body = $('Receive Customs Verification Webhook').item.json.body || $('Receive Customs Verification Webhook').item.json || {}; const errors = []; const eventId = body.event_id !== undefined && body.event_id !== null && String(body.event_id).trim() !== '' ? Number(body.event_id) : 0; const eventCode = typeof body.event_code === 'string' ? body.event_code.trim() : ''; const decision = String(body.decision || '').trim().toLowerCase(); const ch99 = String(body.chapter99_code || '').trim(); const verifiedBy = String(body.verified_by || 'customs-broker').trim(); const notes = String(body.notes || '').trim(); if ((!Number.isInteger(eventId) || eventId <= 0) && !eventCode) errors.push({ field: 'event_id', issue: 'provide positive integer event_id or non-empty event_code' }); if (!['confirm_applicable', 'chapter99_exclusion'].includes(decision)) errors.push({ field: 'decision', issue: 'must be confirm_applicable or chapter99_exclusion' }); if (decision === 'chapter99_exclusion' && !/^99\\d{2}(?:\\.\\d{2}(?:\\.\\d{2})?)?$/.test(ch99)) errors.push({ field: 'chapter99_code', issue: 'valid Chapter 99 exclusion heading required (e.g. 9903.88.69)' }); return { valid: errors.length === 0, event_id: Number.isInteger(eventId) && eventId > 0 ? eventId : 0, event_code: eventCode, decision, chapter99_code: ch99, verified_by: verifiedBy, notes, details: errors, requiredSchema: { event_id: 'integer (or event_code string)', decision: 'confirm_applicable | chapter99_exclusion', chapter99_code: 'string e.g. 9903.88.69 (required for chapter99_exclusion)', verified_by: 'string (optional)', notes: 'string (optional)' } }; })() }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ed9b4e81-68dd-4855-abe9-f8e9e29d5017",
+      "name": "Is Verification Payload Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        608
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('Validate Customs Verification Payload').item.json.validation.valid }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "f2ea6b19-5907-4a09-b46e-17a0fce96e91",
+      "name": "Apply Customs Decision in Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        672,
+        512
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH target AS (SELECT * FROM proj10_tariff.exposure_events WHERE ($1::bigint > 0 AND id = $1::bigint) OR ($2 <> '' AND event_code = $2) LIMIT 1), upd AS (UPDATE proj10_tariff.exposure_events e SET status = CASE WHEN $3 = 'chapter99_exclusion' THEN 'excluded_ch99' ELSE 'confirmed_applicable' END, chapter99_code = CASE WHEN $3 = 'chapter99_exclusion' THEN $4 ELSE NULL END, new_duty_rate_pct = CASE WHEN $3 = 'chapter99_exclusion' THEN e.baseline_duty_rate_pct ELSE e.new_duty_rate_pct END, rate_delta_pct = CASE WHEN $3 = 'chapter99_exclusion' THEN 0.00::numeric(6,2) ELSE e.rate_delta_pct END, new_duty_usd = CASE WHEN $3 = 'chapter99_exclusion' THEN e.baseline_duty_usd ELSE e.new_duty_usd END, dollar_variance = CASE WHEN $3 = 'chapter99_exclusion' THEN 0.00::numeric(12,2) ELSE e.dollar_variance END, verified_by = $5, verification_notes = $6, verified_at = NOW(), metadata = e.metadata || jsonb_build_object('decision', $3, 'chapter99_code', NULLIF($4, ''), 'verified_by', $5, 'original_dollar_variance', to_char(e.dollar_variance, 'FM999999990.00'), 'original_new_duty_rate_pct', to_char(e.new_duty_rate_pct, 'FM999990.00'), 'verify_execution_id', $7), updated_at = NOW() FROM target t WHERE e.id = t.id RETURNING e.*) SELECT id, event_code, document_number, notice_title, to_char(effective_date, 'YYYY-MM-DD') AS effective_date, po_number, sku, hts_code, supplier_code, supplier_name, buyer_email, to_char(po_value, 'FM999999990.00') AS po_value, to_char(baseline_duty_rate_pct, 'FM999990.00') AS baseline_duty_rate_pct, to_char(new_duty_rate_pct, 'FM999990.00') AS new_duty_rate_pct, to_char(rate_delta_pct, 'FM999990.00') AS rate_delta_pct, to_char(baseline_duty_usd, 'FM999999990.00') AS baseline_duty_usd, to_char(new_duty_usd, 'FM999999990.00') AS new_duty_usd, to_char(dollar_variance, 'FM999999990.00') AS dollar_variance, status, COALESCE(chapter99_code, '') AS chapter99_code, COALESCE(verified_by, '') AS verified_by, COALESCE(verification_notes, '') AS verification_notes FROM upd",
+        "options": {
+          "queryReplacement": "={{ [$('Validate Customs Verification Payload').item.json.validation.event_id, $('Validate Customs Verification Payload').item.json.validation.event_code, $('Validate Customs Verification Payload').item.json.validation.decision, $('Validate Customs Verification Payload').item.json.validation.chapter99_code, $('Validate Customs Verification Payload').item.json.validation.verified_by, $('Validate Customs Verification Payload').item.json.validation.notes, String($execution.id)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "Postgres"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "1cf3206c-f93a-461d-99da-752817541b3c",
+      "name": "Exposure Event Found",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        896,
+        416
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($('Apply Customs Decision in Postgres').item.json.id) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "b50acc9a-b377-4d48-9160-3f0d086d3bc6",
+      "name": "Is Confirmed Applicable",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        320
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('Apply Customs Decision in Postgres').item.json.status }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "confirmed_applicable"
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "d1b092f2-4ce4-4855-9dee-dc8f0071c307",
+      "name": "Build Landed-Cost CSV Export",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1392,
+        352
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const r = $('Apply Customs Decision in Postgres').first().json;\nconst csvEsc = (v) => '\"' + String(v === undefined || v === null ? '' : v).replace(/\"/g, '\"\"') + '\"';\nconst header = 'event_code,document_number,effective_date,po_number,sku,hts_code,supplier_code,supplier_name,po_value_usd,baseline_duty_rate_pct,new_duty_rate_pct,rate_delta_pct,baseline_duty_usd,new_duty_usd,dollar_variance_usd,status,verified_by';\nconst row = [r.event_code, r.document_number, r.effective_date, r.po_number, r.sku, r.hts_code, r.supplier_code, r.supplier_name, r.po_value, r.baseline_duty_rate_pct, r.new_duty_rate_pct, r.rate_delta_pct, r.baseline_duty_usd, r.new_duty_usd, r.dollar_variance, r.status, r.verified_by].map(csvEsc).join(',');\nconst safeCode = String(r.event_code || ('EV_' + r.id)).replace(/[^A-Za-z0-9_-]/g, '_');\nconst csvKey = 'exports/landed_cost_' + safeCode + '.csv';\nreturn [{\n  json: {\n    event_id: r.id,\n    event_code: r.event_code,\n    csv_minio_key: csvKey,\n    csv_content: header + '\\n' + row + '\\n'\n  }\n}];"
+      }
+    },
+    {
+      "id": "b43319a1-f560-4ec5-b482-93f7af976798",
+      "name": "Upload Landed-Cost CSV to MinIO",
+      "type": "n8n-nodes-base.s3",
+      "typeVersion": 1,
+      "position": [
+        1616,
+        352
+      ],
+      "parameters": {
+        "resource": "file",
+        "operation": "upload",
+        "bucketName": "tariff-briefs",
+        "binaryData": false,
+        "fileName": "={{ $('Build Landed-Cost CSV Export').item.json.csv_minio_key }}",
+        "fileContent": "={{ $('Build Landed-Cost CSV Export').item.json.csv_content }}"
+      },
+      "credentials": {
+        "s3": {
+          "name": "MinIO S3"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "4cecf849-be47-4f82-ac5d-24a3bf9ca50f",
+      "name": "Record CSV Archive Key in Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1840,
+        352
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE proj10_tariff.exposure_events SET csv_minio_key = $2, updated_at = NOW() WHERE id = $1::bigint RETURNING id, event_code, csv_minio_key",
+        "options": {
+          "queryReplacement": "={{ [$('Build Landed-Cost CSV Export').item.json.event_id, $('Build Landed-Cost CSV Export').item.json.csv_minio_key] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "Postgres"
+        }
+      }
+    },
+    {
+      "id": "e65670f2-1266-4128-b355-f011efe628b9",
+      "name": "Generate Supplier PDF Brief Sub-Workflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2064,
+        352
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__SUB3_WORKFLOW_ID__"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "event_id": "={{ Number($('Apply Customs Decision in Postgres').item.json.id) }}",
+            "event_code": "={{ $('Apply Customs Decision in Postgres').item.json.event_code }}",
+            "document_number": "={{ $('Apply Customs Decision in Postgres').item.json.document_number }}",
+            "notice_title": "={{ $('Apply Customs Decision in Postgres').item.json.notice_title }}",
+            "effective_date": "={{ $('Apply Customs Decision in Postgres').item.json.effective_date || '' }}",
+            "supplier_code": "={{ $('Apply Customs Decision in Postgres').item.json.supplier_code }}",
+            "supplier_name": "={{ $('Apply Customs Decision in Postgres').item.json.supplier_name }}",
+            "buyer_email": "={{ $('Apply Customs Decision in Postgres').item.json.buyer_email }}",
+            "po_number": "={{ $('Apply Customs Decision in Postgres').item.json.po_number }}",
+            "sku": "={{ $('Apply Customs Decision in Postgres').item.json.sku }}",
+            "hts_code": "={{ $('Apply Customs Decision in Postgres').item.json.hts_code }}",
+            "po_value": "={{ $('Apply Customs Decision in Postgres').item.json.po_value }}",
+            "baseline_duty_rate_pct": "={{ $('Apply Customs Decision in Postgres').item.json.baseline_duty_rate_pct }}",
+            "new_duty_rate_pct": "={{ $('Apply Customs Decision in Postgres').item.json.new_duty_rate_pct }}",
+            "rate_delta_pct": "={{ $('Apply Customs Decision in Postgres').item.json.rate_delta_pct }}",
+            "baseline_duty_usd": "={{ $('Apply Customs Decision in Postgres').item.json.baseline_duty_usd }}",
+            "new_duty_usd": "={{ $('Apply Customs Decision in Postgres').item.json.new_duty_usd }}",
+            "dollar_variance": "={{ $('Apply Customs Decision in Postgres').item.json.dollar_variance }}",
+            "verified_by": "={{ $('Apply Customs Decision in Postgres').item.json.verified_by }}",
+            "csv_minio_key": "={{ $('Build Landed-Cost CSV Export').item.json.csv_minio_key }}"
+          },
+          "schema": [
+            {
+              "id": "event_id",
+              "displayName": "event_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            },
+            {
+              "id": "event_code",
+              "displayName": "event_code",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "document_number",
+              "displayName": "document_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "notice_title",
+              "displayName": "notice_title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "effective_date",
+              "displayName": "effective_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "supplier_code",
+              "displayName": "supplier_code",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "supplier_name",
+              "displayName": "supplier_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "buyer_email",
+              "displayName": "buyer_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "po_number",
+              "displayName": "po_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "sku",
+              "displayName": "sku",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "hts_code",
+              "displayName": "hts_code",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "po_value",
+              "displayName": "po_value",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "baseline_duty_rate_pct",
+              "displayName": "baseline_duty_rate_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "new_duty_rate_pct",
+              "displayName": "new_duty_rate_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "rate_delta_pct",
+              "displayName": "rate_delta_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "baseline_duty_usd",
+              "displayName": "baseline_duty_usd",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "new_duty_usd",
+              "displayName": "new_duty_usd",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "dollar_variance",
+              "displayName": "dollar_variance",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "verified_by",
+              "displayName": "verified_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "csv_minio_key",
+              "displayName": "csv_minio_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "39bd6b1e-07e6-4e84-88c6-c92080d13828",
+      "name": "Respond Exposure Confirmed and Brief Sent",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2288,
+        352
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, decision: 'confirm_applicable', event_id: $('Apply Customs Decision in Postgres').item.json.id, event_code: $('Apply Customs Decision in Postgres').item.json.event_code, status: $('Generate Supplier PDF Brief Sub-Workflow').item.json.status || 'brief_dispatched', po_number: $('Apply Customs Decision in Postgres').item.json.po_number, sku: $('Apply Customs Decision in Postgres').item.json.sku, hts_code: $('Apply Customs Decision in Postgres').item.json.hts_code, supplier_code: $('Apply Customs Decision in Postgres').item.json.supplier_code, po_value: $('Apply Customs Decision in Postgres').item.json.po_value, dollar_variance: $('Apply Customs Decision in Postgres').item.json.dollar_variance, verified_by: $('Apply Customs Decision in Postgres').item.json.verified_by, csv_minio_key: $('Build Landed-Cost CSV Export').item.json.csv_minio_key, brief_pdf_minio_key: $('Generate Supplier PDF Brief Sub-Workflow').item.json.brief_pdf_minio_key, pdf_size_bytes: $('Generate Supplier PDF Brief Sub-Workflow').item.json.pdf_size_bytes, buyer_email: $('Generate Supplier PDF Brief Sub-Workflow').item.json.buyer_email, buyer_email_sent: Boolean($('Generate Supplier PDF Brief Sub-Workflow').item.json.buyer_email_sent), verify_execution_id: String($execution.id), brief_execution_id: $('Generate Supplier PDF Brief Sub-Workflow').item.json.brief_execution_id }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "c33cc0bb-2e59-4449-ae36-18704ceb3dd9",
+      "name": "Notify Sink Chapter 99 Exclusion",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1392,
+        544
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SHARED_MOCK_SINK_URL || 'http://mock-sink:8091') + '/webhook/p10' }}",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event: 'tariff_exposure_excluded_ch99', project: 'proj10_tariff', event_id: $('Apply Customs Decision in Postgres').item.json.id, event_code: $('Apply Customs Decision in Postgres').item.json.event_code, po_number: $('Apply Customs Decision in Postgres').item.json.po_number, sku: $('Apply Customs Decision in Postgres').item.json.sku, hts_code: $('Apply Customs Decision in Postgres').item.json.hts_code, chapter99_code: $('Apply Customs Decision in Postgres').item.json.chapter99_code, dollar_variance: $('Apply Customs Decision in Postgres').item.json.dollar_variance, status: $('Apply Customs Decision in Postgres').item.json.status, verified_by: $('Apply Customs Decision in Postgres').item.json.verified_by, verify_execution_id: String($execution.id), timestamp: $now.toISO() }) }}",
+        "options": {
+          "timeout": 6000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "df863567-9992-4128-af77-69905a1b97b4",
+      "name": "Respond Chapter 99 Exclusion Applied",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1616,
+        544
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, decision: 'chapter99_exclusion', event_id: $('Apply Customs Decision in Postgres').item.json.id, event_code: $('Apply Customs Decision in Postgres').item.json.event_code, status: $('Apply Customs Decision in Postgres').item.json.status, po_number: $('Apply Customs Decision in Postgres').item.json.po_number, sku: $('Apply Customs Decision in Postgres').item.json.sku, hts_code: $('Apply Customs Decision in Postgres').item.json.hts_code, chapter99_code: $('Apply Customs Decision in Postgres').item.json.chapter99_code, dollar_variance: $('Apply Customs Decision in Postgres').item.json.dollar_variance, verified_by: $('Apply Customs Decision in Postgres').item.json.verified_by, verify_execution_id: String($execution.id) }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "74824512-b1f6-4150-8743-40a1616b07df",
+      "name": "Respond Exposure Not Found",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1120,
+        512
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: 'not_found', message: 'Exposure event not found in proj10_tariff.exposure_events', event_id: $('Validate Customs Verification Payload').item.json.validation.event_id, event_code: $('Validate Customs Verification Payload').item.json.validation.event_code }) }}",
+        "options": {
+          "responseCode": 404
+        }
+      }
+    },
+    {
+      "id": "319e6460-69f4-41db-8c7f-285fc39a9d76",
+      "name": "Respond Verification Validation Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        672,
+        704
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: 'validation_error', message: 'Invalid customs verification payload', details: $('Validate Customs Verification Payload').item.json.validation.details, request_schema: $('Validate Customs Verification Payload').item.json.validation.requiredSchema }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "69c25720-c7b5-4c65-9761-393cd773b09a",
+      "name": "Respond Verification DB Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        896,
+        608
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: 'database_error', message: String($json.error || 'Failed to update exposure_events'), execution_id: String($execution.id) }) }}",
+        "options": {
+          "responseCode": 500
+        }
+      }
+    },
+    {
+      "id": "e0e7225a-4b43-4359-919b-c9c3ba385f76",
+      "name": "Customs Broker Verification Form",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        928
+      ],
+      "parameters": {
+        "authentication": "none",
+        "formTitle": "HTS Tariff Exposure Customs Verification",
+        "formDescription": "Confirm tariff applicability or apply an active Chapter 99 exclusion heading to zero out PO variance.",
+        "responseMode": "onReceived",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Exposure Event Code",
+              "fieldName": "event_code",
+              "fieldType": "text",
+              "placeholder": "EXP-2026-SEC232-9001-PO-2026-1001-SKU-BOLT-M12",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Customs Decision",
+              "fieldName": "decision",
+              "fieldType": "dropdown",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "confirm_applicable"
+                  },
+                  {
+                    "option": "chapter99_exclusion"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "Chapter 99 Exclusion Code",
+              "fieldName": "chapter99_code",
+              "fieldType": "text",
+              "placeholder": "e.g. 9903.88.69 (required if excluded)",
+              "requiredField": false
+            },
+            {
+              "fieldLabel": "Verified By",
+              "fieldName": "verified_by",
+              "fieldType": "text",
+              "placeholder": "e.g. alex.customs",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Verification Notes",
+              "fieldName": "notes",
+              "fieldType": "textarea",
+              "placeholder": "CBP ruling number or exclusion reference",
+              "requiredField": false
+            }
+          ]
+        },
+        "options": {
+          "path": "p10/verify-form",
+          "appendAttribution": false,
+          "buttonLabel": "Submit Customs Decision"
+        }
+      },
+      "webhookId": "adaf9f99-7e86-4a25-b22e-ce15de8ddcf6"
+    },
+    {
+      "id": "149fac08-6426-408d-97fd-081216f02755",
+      "name": "Apply Form Customs Decision",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        272,
+        1056
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE proj10_tariff.exposure_events SET status = CASE WHEN $2 = 'chapter99_exclusion' THEN 'excluded_ch99' ELSE 'confirmed_applicable' END, chapter99_code = CASE WHEN $2 = 'chapter99_exclusion' THEN NULLIF($3, '') ELSE NULL END, new_duty_rate_pct = CASE WHEN $2 = 'chapter99_exclusion' THEN baseline_duty_rate_pct ELSE new_duty_rate_pct END, rate_delta_pct = CASE WHEN $2 = 'chapter99_exclusion' THEN 0.00::numeric(6,2) ELSE rate_delta_pct END, new_duty_usd = CASE WHEN $2 = 'chapter99_exclusion' THEN baseline_duty_usd ELSE new_duty_usd END, dollar_variance = CASE WHEN $2 = 'chapter99_exclusion' THEN 0.00::numeric(12,2) ELSE dollar_variance END, verified_by = $4, verification_notes = $5, verified_at = NOW(), metadata = metadata || jsonb_build_object('resolved_via', 'n8n_form', 'decision', $2, 'chapter99_code', NULLIF($3, '')), updated_at = NOW() WHERE event_code = $1 RETURNING id, event_code, status, COALESCE(chapter99_code, '') AS chapter99_code, to_char(dollar_variance, 'FM999999990.00') AS dollar_variance",
+        "options": {
+          "queryReplacement": "={{ [String($json.event_code || '').trim(), String($json.decision || 'confirm_applicable').trim().toLowerCase(), String($json.chapter99_code || '').trim(), String($json.verified_by || 'form-broker').trim(), String($json.notes || '').trim()] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "Postgres"
+        }
+      }
+    },
+    {
+      "id": "102d0fca-6cc4-4200-b10e-a47430269b51",
+      "name": "Notify Sink Form Customs Decision",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        496,
+        1056
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SHARED_MOCK_SINK_URL || 'http://mock-sink:8091') + '/webhook/p10' }}",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event: 'tariff_exposure_form_verified', project: 'proj10_tariff', event_id: $json.id || null, event_code: $json.event_code || '', status: $json.status || '', chapter99_code: $json.chapter99_code || '', dollar_variance: $json.dollar_variance || '0.00', timestamp: $now.toISO() }) }}",
+        "options": {
+          "timeout": 6000
+        }
+      },
+      "onError": "continueRegularOutput"
     }
+  ],
+  "connections": {
+    "When Called to Log Tariff Exposures": {
+      "main": [
+        [
+          {
+            "node": "Expand Flagged PO Exposures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand Flagged PO Exposures": {
+      "main": [
+        [
+          {
+            "node": "Upsert Exposure Events in Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Exposure Events in Postgres": {
+      "main": [
+        [
+          {
+            "node": "Send Urgent Tariff Exposure Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Urgent Tariff Exposure Alert": {
+      "main": [
+        [
+          {
+            "node": "Summarize Logged Exposure Events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Receive Customs Verification Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Customs Verification Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Customs Verification Payload": {
+      "main": [
+        [
+          {
+            "node": "Is Verification Payload Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Verification Payload Valid": {
+      "main": [
+        [
+          {
+            "node": "Apply Customs Decision in Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Verification Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Customs Decision in Postgres": {
+      "main": [
+        [
+          {
+            "node": "Exposure Event Found",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Verification DB Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Exposure Event Found": {
+      "main": [
+        [
+          {
+            "node": "Is Confirmed Applicable",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Exposure Not Found",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Confirmed Applicable": {
+      "main": [
+        [
+          {
+            "node": "Build Landed-Cost CSV Export",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notify Sink Chapter 99 Exclusion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Landed-Cost CSV Export": {
+      "main": [
+        [
+          {
+            "node": "Upload Landed-Cost CSV to MinIO",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload Landed-Cost CSV to MinIO": {
+      "main": [
+        [
+          {
+            "node": "Record CSV Archive Key in Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record CSV Archive Key in Postgres": {
+      "main": [
+        [
+          {
+            "node": "Generate Supplier PDF Brief Sub-Workflow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Supplier PDF Brief Sub-Workflow": {
+      "main": [
+        [
+          {
+            "node": "Respond Exposure Confirmed and Brief Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Sink Chapter 99 Exclusion": {
+      "main": [
+        [
+          {
+            "node": "Respond Chapter 99 Exclusion Applied",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customs Broker Verification Form": {
+      "main": [
+        [
+          {
+            "node": "Apply Form Customs Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Form Customs Decision": {
+      "main": [
+        [
+          {
+            "node": "Notify Sink Form Customs Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "__SUB3_WORKFLOW_ID__"
+  },
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "nodeGroups": [
+    {
+      "id": "5f9032cf-9b69-429a-8aee-92c703d6ca57",
+      "name": "Log Flagged Exposures and Alert",
+      "nodeIds": [
+        "c10ca87a-5d89-490c-8915-d361e317329e",
+        "0f3300de-2e4c-4eab-9d5c-ec1f08d258ef",
+        "5249d027-720d-4f7a-8f46-978792bb9b4a",
+        "98edc1ef-cfbd-4fed-ae28-2b4d6b5bc4f0"
+      ],
+      "description": "Persists awaiting_verification rows in exposure_events and fires urgent PO dollar-impact alerts."
+    },
+    {
+      "id": "0af444bc-593c-475b-8b5c-e7e0c6dc86d1",
+      "name": "Export CSV and Dispatch PDF Brief",
+      "nodeIds": [
+        "d1b092f2-4ce4-4855-9dee-dc8f0071c307",
+        "b43319a1-f560-4ec5-b482-93f7af976798",
+        "4cecf849-be47-4f82-ac5d-24a3bf9ca50f",
+        "e65670f2-1266-4128-b355-f011efe628b9",
+        "39bd6b1e-07e6-4e84-88c6-c92080d13828"
+      ],
+      "description": "Writes confirmed landed-cost CSV to MinIO tariff-briefs and triggers Sub-WF 3 Gotenberg PDF delivery."
+    },
+    {
+      "id": "363efdd3-8502-45d2-ae0e-15841b00b7ad",
+      "name": "Apply Chapter 99 Exclusion",
+      "nodeIds": [
+        "c33cc0bb-2e59-4449-ae36-18704ceb3dd9",
+        "df863567-9992-4128-af77-69905a1b97b4"
+      ],
+      "description": "Notifies sink of zeroed Chapter 99 exclusion override and responds HTTP 200."
+    },
+    {
+      "id": "99d29541-686d-4bac-a174-f5ed0cfbb3a8",
+      "name": "Process Native n8n Form Decision",
+      "nodeIds": [
+        "149fac08-6426-408d-97fd-081216f02755",
+        "102d0fca-6cc4-4200-b10e-a47430269b51"
+      ],
+      "description": "Applies human customs broker decisions submitted via /form/p10/verify-form."
+    }
+  ],
+  "pinData": null,
+  "sourceWorkflowId": null,
+  "tags": [
+    {
+      "name": "import-tariff-tracker"
+    },
+    {
+      "name": "subworkflow"
+    }
+  ],
+  "versionMetadata": {
+    "name": "Initial version",
+    "description": "Created with 24 nodes: When Called to Log Tariff Exposures, Expand Flagged PO Exposures, Upsert Exposure Events in Postgres, Send Urgent Tariff Exposure Alert, Summarize Logged Exposure Events and 19 more"
   }
-]
+}
