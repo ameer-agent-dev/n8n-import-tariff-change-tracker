@@ -21,17 +21,15 @@ This n8n workflow polls the official U.S. Federal Register JSON API and USITC Ha
 
 ## How It Works
 
-```mermaid
-flowchart TD
-    A["Twice-Daily Schedule or Manual Poll /webhook/p10/poll"] --> B["Query Live Federal Register API & USITC HTS REST API"]
-    B -->|"HTTP 403 or 5xx"| C["Error Trigger Logs Backoff in Redis (Zero Snapshot Corruption)"]
-    B -->|"New Notice or Rate Revision"| D["Extract 4/6/8/10-Digit HTS Codes and Match SKU BOM + Open POs"]
-    D --> E["Compute Exact NUMERIC(12,2) Dollar Variance per PO"]
-    E --> F["Log Flagged Exposure Events and Alert Customs Team"]
-    F --> G{"Customs Broker Verification"}
-    G -->|"Confirm Applicable"| H["Export Landed-Cost CSV + Render Gotenberg PDF Brief + Email Buyer"]
-    G -->|"Chapter 99 Exclusion"| I["Zero Out Dollar Variance and Record Exclusion Audit Trail"]
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/architecture-light.svg">
+    <img alt="Architecture Diagram" src="docs/architecture-light.svg" width="100%">
+  </picture>
+</p>
+
+*Source: [docs/architecture.mmd](docs/architecture.mmd)*
 
 - **Live official government APIs:** Polls the free U.S. Federal Register JSON API (`FEDREG_API_BASE`) and USITC HTS REST API (`USITC_HTS_API_BASE`) directly with zero paid trade-data subscriptions.
 - **Prefix-aware BOM matching:** Matches 4-, 6-, 8-, and 10-digit HTS proclamations against your seeded SKU BOM and open POs, computing exact cent-accurate `NUMERIC(12,2)` duty deltas without floating-point errors.

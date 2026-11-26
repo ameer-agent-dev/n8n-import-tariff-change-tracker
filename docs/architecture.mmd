@@ -1,0 +1,9 @@
+flowchart TD
+    A["Twice-Daily Schedule or Manual Poll /webhook/p10/poll"] --> B["Query Live Federal Register API and USITC HTS REST API"]
+    B -->|HTTP 403 or 5xx| C["Error Trigger Logs Backoff in Redis with Zero Corruption"]
+    B -->|New Notice or Rate Revision| D["Extract 4/6/8/10-Digit HTS Codes and Match SKU BOM and Open POs"]
+    D --> E["Compute Exact NUMERIC 12,2 Dollar Variance per PO"]
+    E --> F["Log Flagged Exposure Events and Alert Customs Team"]
+    F --> G{"Customs Broker Verification"}
+    G -->|Confirm Applicable| H["Export Landed-Cost CSV, Render PDF Brief, and Email Buyer"]
+    G -->|Chapter 99 Exclusion| I["Zero Out Dollar Variance and Record Exclusion Audit Trail"]
