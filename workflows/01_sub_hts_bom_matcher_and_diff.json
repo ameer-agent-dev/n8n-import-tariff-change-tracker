@@ -65,7 +65,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const src = $('When Called to Match HTS Exposure').first().json || {};\nconst docNum = String(src.document_number || '').trim();\nconst title = String(src.notice_title || '').trim();\nconst effDate = String(src.effective_date || '').trim();\nconst text = (title + ' ' + String(src.notice_text || '')).trim();\nconst htsRev = String(src.hts_revision || 'unknown').trim();\nconst sourceMode = String(src.source_mode || 'live').trim();\nconst dottedMatches = text.match(/\\b\\d{4}\\.\\d{2}(?:\\.\\d{2,4})?\\b/g) || [];\nconst headingRegex = /(?:heading|subheading|htsus?|tariff\\s+item)\\s+(\\d{4})\\b/gi;\nconst headingMatches = [];\nlet hm;\nwhile ((hm = headingRegex.exec(text)) !== null) {\n  headingMatches.push(hm[1]);\n}\nconst codeSet = new Set();\nconst prefixSet = new Set();\nfor (const raw of [...dottedMatches, ...headingMatches]) {\n  const clean = String(raw).trim();\n  const digits = clean.replace(/\\./g, '');\n  if ([4, 6, 8, 10].includes(digits.length) && !digits.startsWith('99')) {\n    codeSet.add(clean);\n    prefixSet.add(digits);\n  }\n}\nlet addPct = Number(src.additional_duty_pct);\nif (!Number.isFinite(addPct) || addPct <= 0) {\n  const pctMatch = text.match(/(?:additional|increase[ds]?|ad\\s+valorem|tariff\\s+of)[^.%]{0,45}?(\\d+(?:\\.\\d{1,2})?)\\s*%/i);\n  addPct = pctMatch ? Number(pctMatch[1]) : 0;\n}\nconst addPctStr = (Math.round((Number.isFinite(addPct) && addPct > 0 ? addPct : 0) * 100) / 100).toFixed(2);\nlet usitcRates = [];\ntry {\n  const parsed = JSON.parse(String(src.usitc_rates_json || '[]'));\n  if (Array.isArray(parsed)) usitcRates = parsed;\n} catch (e) {\n  usitcRates = [];\n}\nreturn [{\n  json: {\n    document_number: docNum,\n    notice_title: title,\n    effective_date: effDate,\n    hts_revision: htsRev,\n    source_mode: sourceMode,\n    extracted_hts_codes: Array.from(codeSet),\n    extracted_prefixes: Array.from(prefixSet),\n    additional_duty_pct: addPctStr,\n    usitc_rates: usitcRates\n  }\n}];"
-      }
+      },
+      "notes": "Matches 4-to-10-digit HTS prefixes and computes cent-accurate PO duty deltas.",
+      "notesInFlow": true
     },
     {
       "id": "98b6817a-ff83-4ec0-9b72-1cc5916abc76",
@@ -126,6 +128,40 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const meta = $('Extract HTS Codes and Rate Params').first().json;\nconst rows = $input.all().map((i) => i.json).filter((r) => Boolean(r && r.po_number));\nconst toCents = (v) => Math.round((Number(v) || 0) * 100);\nconst fmtCents = (c) => (c / 100).toFixed(2);\nlet grandCents = 0;\nconst supMap = {};\nfor (const r of rows) {\n  const vCents = toCents(r.dollar_variance);\n  const poCents = toCents(r.po_value);\n  grandCents += vCents;\n  const sc = String(r.supplier_code || 'UNKNOWN');\n  if (!supMap[sc]) {\n    supMap[sc] = { supplier_code: sc, supplier_name: r.supplier_name, buyer_email: r.buyer_email, po_count: 0, total_po_cents: 0, total_var_cents: 0 };\n  }\n  supMap[sc].po_count += 1;\n  supMap[sc].total_po_cents += poCents;\n  supMap[sc].total_var_cents += vCents;\n}\nconst supplierTotals = Object.values(supMap).map((s) => ({\n  supplier_code: s.supplier_code,\n  supplier_name: s.supplier_name,\n  buyer_email: s.buyer_email,\n  po_count: s.po_count,\n  total_po_value: fmtCents(s.total_po_cents),\n  total_dollar_variance: fmtCents(s.total_var_cents)\n}));\nreturn [{\n  json: {\n    ok: true,\n    document_number: meta.document_number,\n    notice_title: meta.notice_title,\n    effective_date: meta.effective_date,\n    hts_revision: meta.hts_revision,\n    source_mode: meta.source_mode,\n    extracted_hts_codes: meta.extracted_hts_codes,\n    additional_duty_pct: meta.additional_duty_pct,\n    flagged_count: rows.length,\n    total_dollar_variance: fmtCents(grandCents),\n    exposures: rows,\n    supplier_totals: supplierTotals,\n    matcher_execution_id: String($execution.id)\n  }\n}];"
+      },
+      "notes": "Applies deterministic validation and business rules without external LLM calls.",
+      "notesInFlow": true
+    },
+    {
+      "id": "80b940b9-8452-43ee-976a-d87c26db8d57",
+      "name": "Section 1: HTS Prefix Extraction",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -208
+      ],
+      "parameters": {
+        "content": "### 1. HTS Prefix Extraction\nMatches 4, 6, 8, and 10-digit HTS codes against SKU BOM and open POs.",
+        "width": 560,
+        "height": 144,
+        "color": 5
+      }
+    },
+    {
+      "id": "506c5c39-2945-4231-8ceb-3c7526e918b1",
+      "name": "Section 2: Exact PO Variance Math",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        592,
+        -208
+      ],
+      "parameters": {
+        "content": "### 2. Exact PO Variance Math\nComputes cent-accurate NUMERIC(12,2) duty deltas per supplier and PO.",
+        "width": 560,
+        "height": 144,
+        "color": 4
       }
     }
   ],

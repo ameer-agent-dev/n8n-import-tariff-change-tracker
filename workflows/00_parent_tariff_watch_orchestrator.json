@@ -36,7 +36,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const raw = $input.first()?.json || {};\nconst isWebhook = Boolean(raw.body !== undefined || raw.headers !== undefined || raw.webhookUrl !== undefined);\nconst body = isWebhook ? (raw.body || {}) : {};\nconst modeRaw = String(body.source_mode || 'live').trim().toLowerCase();\nconst sourceMode = modeRaw === 'mock' ? 'mock' : 'live';\nconst htsKeyword = String(body.hts_keyword || (sourceMode === 'mock' ? '7318.15.2030' : '7318.15.20')).trim();\nconst today = new Date().toISOString().slice(0, 10);\nconst htsRevision = String(body.hts_revision || (sourceMode === 'mock' ? 'mock-sec232-' + today : 'live-' + today)).trim();\nconst forceReprocess = Boolean(body.force_reprocess === true);\nreturn [{\n  json: {\n    is_webhook: isWebhook,\n    source_mode: sourceMode,\n    hts_keyword: htsKeyword,\n    hts_revision: htsRevision,\n    force_reprocess: forceReprocess,\n    parent_execution_id: String($execution.id)\n  }\n}];"
-      }
+      },
+      "notes": "Applies deterministic validation and business rules without external LLM calls.",
+      "notesInFlow": true
     },
     {
       "id": "0f8bc65f-60e2-4605-aec4-5d4f40da5eb4",
@@ -90,7 +92,9 @@
             }
           }
         }
-      }
+      },
+      "notes": "Polls official Federal Register trade notices with clean error routing.",
+      "notesInFlow": true
     },
     {
       "id": "a1287f4b-3998-45b6-bc2b-8cbe85b7eace",
@@ -119,7 +123,9 @@
           ],
           "combinator": "and"
         }
-      }
+      },
+      "notes": "Branches on live check status so failures trigger immediate recovery.",
+      "notesInFlow": true
     },
     {
       "id": "02a29808-1146-4073-931c-0f3c8e1fe041",
@@ -156,7 +162,9 @@
             }
           }
         }
-      }
+      },
+      "notes": "Queries the USITC HTS REST API for current duty rates.",
+      "notesInFlow": true
     },
     {
       "id": "a51defdb-4ed2-4a6a-98e3-9b2e70e9bbb3",
@@ -185,7 +193,9 @@
           ],
           "combinator": "and"
         }
-      }
+      },
+      "notes": "Branches on live check status so failures trigger immediate recovery.",
+      "notesInFlow": true
     },
     {
       "id": "a429c49f-ee08-4a78-b3db-ff5d38686713",
@@ -200,7 +210,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const cfg = $('Resolve Poll Configuration').first().json;\nconst fedResp = $('Fetch Federal Register Notices').first().json || {};\nconst usitcResp = $('Fetch USITC HTS Duty Rates').first().json || {};\nconst fedBody = fedResp.body || {};\nconst rawNotices = Array.isArray(fedBody.results) ? fedBody.results : (Array.isArray(fedBody) ? fedBody : []);\nconst rawUsitc = Array.isArray(usitcResp.body) ? usitcResp.body : (Array.isArray(usitcResp.body?.results) ? usitcResp.body.results : []);\nconst parseRatePct = (txt) => {\n  const s = String(txt || '').trim();\n  if (!s || /^free$/i.test(s)) return '0.00';\n  const m = s.match(/(\\d+(?:\\.\\d+)?)\\s*%/);\n  if (m) return (Math.round(Number(m[1]) * 100) / 100).toFixed(2);\n  return '0.00';\n};\nlet carriedGeneralText = '';\nlet carriedRatePct = '0.00';\nconst snapshots = [];\nconst seenHts = new Set();\nfor (const row of rawUsitc) {\n  if (!row || typeof row !== 'object') continue;\n  const rawCode = String(row.htsno || '').trim();\n  const genTxt = String(row.general || '').trim();\n  if (genTxt) {\n    carriedGeneralText = genTxt;\n    carriedRatePct = parseRatePct(genTxt);\n  }\n  const digits = rawCode.replace(/[^0-9]/g, '');\n  if (!rawCode || digits.length < 4 || seenHts.has(rawCode)) continue;\n  seenHts.add(rawCode);\n  snapshots.push({\n    hts_code: rawCode,\n    hts_digits: digits,\n    hts_revision: cfg.hts_revision,\n    source_api: cfg.source_mode === 'mock' ? 'mock_trade_api' : 'usitc_live',\n    description: String(row.description || '').slice(0, 500),\n    general_rate_text: genTxt || carriedGeneralText || 'Free',\n    duty_rate_pct: genTxt ? parseRatePct(genTxt) : carriedRatePct,\n    special_rate_text: String(row.special || '').slice(0, 250),\n    column2_rate_text: String(row.other || '').slice(0, 100)\n  });\n  if (snapshots.length >= 15) break;\n}\nconst notices = [];\nfor (const doc of rawNotices.slice(0, 5)) {\n  if (!doc || typeof doc !== 'object') continue;\n  const docNum = String(doc.document_number || '').trim();\n  if (!docNum) continue;\n  const agencies = Array.isArray(doc.agencies) ? doc.agencies.map((a) => (typeof a === 'string' ? a : String(a.name || a.slug || ''))) : [];\n  const pubDate = String(doc.publication_date || '').slice(0, 10);\n  const effDate = String(doc.effective_on || doc.effective_date || pubDate || '').slice(0, 10);\n  const addPctNum = Number(doc.additional_duty_pct);\n  const addPct = Number.isFinite(addPctNum) && addPctNum > 0 ? (Math.round(addPctNum * 100) / 100).toFixed(2) : '0.00';\n  notices.push({\n    document_number: docNum,\n    title: String(doc.title || 'Federal Register Trade Notice').slice(0, 400),\n    notice_type: String(doc.type || 'Notice'),\n    agencies,\n    publication_date: pubDate,\n    effective_date: effDate,\n    abstract: String(doc.abstract || '').slice(0, 2000),\n    body_excerpt: String(doc.body_excerpt || doc.abstract || '').slice(0, 3000),\n    additional_duty_pct: addPct,\n    source_api: cfg.source_mode === 'mock' ? 'mock_trade_api' : 'federal_register_live',\n    source_url: String(doc.html_url || '')\n  });\n}\nconst primary = notices.length > 0 ? notices[0] : null;\nreturn [{\n  json: {\n    source_mode: cfg.source_mode,\n    hts_revision: cfg.hts_revision,\n    force_reprocess: cfg.force_reprocess,\n    is_webhook: cfg.is_webhook,\n    fedreg_http_status: Number(fedResp.statusCode || 200),\n    usitc_http_status: Number(usitcResp.statusCode || 200),\n    snapshots_count: snapshots.length,\n    notices_count: notices.length,\n    snapshots_json: JSON.stringify(snapshots),\n    notices_json: JSON.stringify(notices),\n    primary_document_number: primary ? primary.document_number : '',\n    primary_notice_title: primary ? primary.title : '',\n    primary_effective_date: primary ? primary.effective_date : '',\n    primary_notice_text: primary ? (primary.abstract + ' ' + primary.body_excerpt).trim() : '',\n    primary_additional_duty_pct: primary ? primary.additional_duty_pct : '0.00'\n  }\n}];"
-      }
+      },
+      "notes": "Applies deterministic validation and business rules without external LLM calls.",
+      "notesInFlow": true
     },
     {
       "id": "79103951-0c16-41fd-88af-8603d06758fa",
@@ -222,7 +234,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Uses ON CONFLICT deduplication so retried deliveries stay strictly idempotent.",
+      "notesInFlow": true
     },
     {
       "id": "010ea6b4-3cb0-4ad8-aec4-a7fb10f3fb2a",
@@ -625,7 +639,9 @@
           ],
           "combinator": "and"
         }
-      }
+      },
+      "notes": "Branches execution based on the validated guardrail condition.",
+      "notesInFlow": true
     },
     {
       "id": "e074a1e6-e981-46a6-a608-95becf4cf68a",
@@ -657,7 +673,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const resp = $('Fetch USITC HTS Duty Rates').first().json || {};\nconst status = Number(resp.statusCode || 502);\nconst detail = String(resp.body?.message || resp.statusMessage || 'Upstream HTTP error');\nthrow new Error('UPSTREAM_HTTP_' + status + ': usitc returned HTTP ' + status + ' — ' + detail);"
-      }
+      },
+      "notes": "Applies deterministic validation and business rules without external LLM calls.",
+      "notesInFlow": true
     },
     {
       "id": "84b48d20-7b11-47d6-ba9f-38cf6347cc24",
@@ -672,7 +690,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const resp = $('Fetch USITC HTS Duty Rates').first().json || {};\nconst status = Number(resp.statusCode || 502);\nconst detail = String(resp.body?.message || resp.statusMessage || 'Upstream HTTP error');\nthrow new Error('UPSTREAM_HTTP_' + status + ': usitc returned HTTP ' + status + ' — ' + detail);"
-      }
+      },
+      "notes": "Applies deterministic validation and business rules without external LLM calls.",
+      "notesInFlow": true
     },
     {
       "id": "a6ceb3d7-76f1-4dd3-80d1-bdeda448e284",
@@ -701,7 +721,9 @@
           ],
           "combinator": "and"
         }
-      }
+      },
+      "notes": "Branches execution based on the validated guardrail condition.",
+      "notesInFlow": true
     },
     {
       "id": "ac3cec62-5a05-43b7-a003-d6bb7fd0976f",
@@ -733,7 +755,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const resp = $('Fetch Federal Register Notices').first().json || {};\nconst status = Number(resp.statusCode || 502);\nconst detail = String(resp.body?.message || resp.statusMessage || 'Upstream HTTP error');\nthrow new Error('UPSTREAM_HTTP_' + status + ': federal_register returned HTTP ' + status + ' — ' + detail);"
-      }
+      },
+      "notes": "Applies deterministic validation and business rules without external LLM calls.",
+      "notesInFlow": true
     },
     {
       "id": "c5e8cf26-4c67-4659-97e5-c0b6b0e68375",
@@ -748,6 +772,56 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const resp = $('Fetch Federal Register Notices').first().json || {};\nconst status = Number(resp.statusCode || 502);\nconst detail = String(resp.body?.message || resp.statusMessage || 'Upstream HTTP error');\nthrow new Error('UPSTREAM_HTTP_' + status + ': federal_register returned HTTP ' + status + ' — ' + detail);"
+      },
+      "notes": "Applies deterministic validation and business rules without external LLM calls.",
+      "notesInFlow": true
+    },
+    {
+      "id": "fef9cd98-022e-4927-89ff-b4995c4c0bc3",
+      "name": "Section 1: Official Trade API Poll",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -112
+      ],
+      "parameters": {
+        "content": "### 1. Official Trade API Poll\nQueries Federal Register and USITC HTS APIs twice daily or on demand.",
+        "width": 1184,
+        "height": 144,
+        "color": 5
+      }
+    },
+    {
+      "id": "e44aba48-3286-4be8-8490-cddc88c917f7",
+      "name": "Section 2: Revision Dedup & Match",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1216,
+        -112
+      ],
+      "parameters": {
+        "content": "### 2. Revision Dedup & Match\nSkips unchanged snapshots and runs BOM matching on new notices.",
+        "width": 1184,
+        "height": 144,
+        "color": 4
+      }
+    },
+    {
+      "id": "cc0fdb39-bcfe-4050-918f-8628769fb008",
+      "name": "Section 3: Upstream Error Guard",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2432,
+        -112
+      ],
+      "parameters": {
+        "content": "### 3. Upstream Error Guard\nRoutes 403 or 5xx blocks to Error Trigger without corrupting snapshots.",
+        "width": 1184,
+        "height": 144,
+        "color": 7
       }
     }
   ],

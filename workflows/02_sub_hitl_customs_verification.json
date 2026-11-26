@@ -49,7 +49,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const src = $('When Called to Log Tariff Exposures').first().json || {};\nconst docNum = String(src.document_number || 'UNKNOWN').trim();\nconst noticeTitle = String(src.notice_title || '').trim();\nconst effDate = String(src.effective_date || '').trim();\nlet rows = [];\ntry {\n  const parsed = JSON.parse(String(src.exposures_json || '[]'));\n  if (Array.isArray(parsed)) rows = parsed;\n} catch (e) {\n  rows = [];\n}\nconst cleanToken = (v) => String(v || '').replace(/[^A-Za-z0-9_-]/g, '');\nreturn rows.map((r) => ({\n  json: {\n    event_code: 'EXP-' + cleanToken(docNum) + '-' + cleanToken(r.po_number) + '-' + cleanToken(r.sku),\n    document_number: docNum,\n    notice_title: noticeTitle,\n    effective_date: effDate,\n    po_number: String(r.po_number || ''),\n    sku: String(r.sku || ''),\n    hts_code: String(r.hts_code || ''),\n    matched_hts_prefix: String(r.matched_hts_prefix || ''),\n    supplier_code: String(r.supplier_code || ''),\n    supplier_name: String(r.supplier_name || ''),\n    buyer_email: String(r.buyer_email || 'buyer-metals@local.test'),\n    po_value: String(r.po_value || '0.00'),\n    baseline_duty_rate_pct: String(r.baseline_duty_rate_pct || '0.00'),\n    new_duty_rate_pct: String(r.new_duty_rate_pct || '0.00'),\n    rate_delta_pct: String(r.rate_delta_pct || '0.00'),\n    baseline_duty_usd: String(r.baseline_duty_usd || '0.00'),\n    new_duty_usd: String(r.new_duty_usd || '0.00'),\n    dollar_variance: String(r.dollar_variance || '0.00')\n  }\n}));"
-      }
+      },
+      "notes": "Applies deterministic validation and business rules without external LLM calls.",
+      "notesInFlow": true
     },
     {
       "id": "0f3300de-2e4c-4eab-9d5c-ec1f08d258ef",
@@ -71,7 +73,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Uses ON CONFLICT deduplication so retried deliveries stay strictly idempotent.",
+      "notesInFlow": true
     },
     {
       "id": "5249d027-720d-4f7a-8f46-978792bb9b4a",
@@ -96,7 +100,9 @@
       "retryOnFail": true,
       "maxTries": 2,
       "waitBetweenTries": 1000,
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Dispatches structured alert JSON to the configured webhook notification channel.",
+      "notesInFlow": true
     },
     {
       "id": "98edc1ef-cfbd-4fed-ae28-2b4d6b5bc4f0",
@@ -111,7 +117,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const rows = $('Upsert Exposure Events in Postgres').all().map((i) => i.json).filter((r) => Boolean(r && r.id));\nconst toCents = (v) => Math.round((Number(v) || 0) * 100);\nlet totalCents = 0;\nfor (const r of rows) {\n  totalCents += toCents(r.dollar_variance);\n}\nreturn [{\n  json: {\n    ok: true,\n    logged_count: rows.length,\n    total_dollar_variance: (totalCents / 100).toFixed(2),\n    exposure_events: rows,\n    sub2_execution_id: String($execution.id)\n  }\n}];"
-      }
+      },
+      "notes": "Filters empty Postgres sentinel rows so quiet sweeps never emit false alerts.",
+      "notesInFlow": true
     },
     {
       "id": "e93d28cf-9d83-444d-85c5-5fdd7018adca",
@@ -181,7 +189,9 @@
           ],
           "combinator": "and"
         }
-      }
+      },
+      "notes": "Rejects malformed payloads early with HTTP 400 before touching storage.",
+      "notesInFlow": true
     },
     {
       "id": "f2ea6b19-5907-4a09-b46e-17a0fce96e91",
@@ -205,7 +215,9 @@
         }
       },
       "alwaysOutputData": true,
-      "onError": "continueErrorOutput"
+      "onError": "continueErrorOutput",
+      "notes": "Stores monetary figures in exact NUMERIC(12,2) columns to avoid float drift.",
+      "notesInFlow": true
     },
     {
       "id": "1cf3206c-f93a-461d-99da-752817541b3c",
@@ -279,7 +291,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const r = $('Apply Customs Decision in Postgres').first().json;\nconst csvEsc = (v) => '\"' + String(v === undefined || v === null ? '' : v).replace(/\"/g, '\"\"') + '\"';\nconst header = 'event_code,document_number,effective_date,po_number,sku,hts_code,supplier_code,supplier_name,po_value_usd,baseline_duty_rate_pct,new_duty_rate_pct,rate_delta_pct,baseline_duty_usd,new_duty_usd,dollar_variance_usd,status,verified_by';\nconst row = [r.event_code, r.document_number, r.effective_date, r.po_number, r.sku, r.hts_code, r.supplier_code, r.supplier_name, r.po_value, r.baseline_duty_rate_pct, r.new_duty_rate_pct, r.rate_delta_pct, r.baseline_duty_usd, r.new_duty_usd, r.dollar_variance, r.status, r.verified_by].map(csvEsc).join(',');\nconst safeCode = String(r.event_code || ('EV_' + r.id)).replace(/[^A-Za-z0-9_-]/g, '_');\nconst csvKey = 'exports/landed_cost_' + safeCode + '.csv';\nreturn [{\n  json: {\n    event_id: r.id,\n    event_code: r.event_code,\n    csv_minio_key: csvKey,\n    csv_content: header + '\\n' + row + '\\n'\n  }\n}];"
-      }
+      },
+      "notes": "Formats exact decimal rows into an auditable CSV export for MinIO.",
+      "notesInFlow": true
     },
     {
       "id": "b43319a1-f560-4ec5-b482-93f7af976798",
@@ -306,7 +320,9 @@
       "retryOnFail": true,
       "maxTries": 2,
       "waitBetweenTries": 1000,
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Archives the generated CSV audit trail in MinIO before downstream dispatch.",
+      "notesInFlow": true
     },
     {
       "id": "4cecf849-be47-4f82-ac5d-24a3bf9ca50f",
@@ -328,7 +344,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "e65670f2-1266-4128-b355-f011efe628b9",
@@ -596,7 +614,9 @@
           "timeout": 6000
         }
       },
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Dispatches structured alert JSON to the configured webhook notification channel.",
+      "notesInFlow": true
     },
     {
       "id": "df863567-9992-4128-af77-69905a1b97b4",
@@ -756,7 +776,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Stores monetary figures in exact NUMERIC(12,2) columns to avoid float drift.",
+      "notesInFlow": true
     },
     {
       "id": "102d0fca-6cc4-4200-b10e-a47430269b51",
@@ -778,7 +800,41 @@
           "timeout": 6000
         }
       },
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Dispatches structured alert JSON to the configured webhook notification channel.",
+      "notesInFlow": true
+    },
+    {
+      "id": "6d8da11e-14eb-4917-9d37-928e035fc57c",
+      "name": "Section 1: Exposure Logging",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -208
+      ],
+      "parameters": {
+        "content": "### 1. Exposure Logging\nRecords flagged PO variances and alerts customs brokers immediately.",
+        "width": 1232,
+        "height": 144,
+        "color": 5
+      }
+    },
+    {
+      "id": "2ce46254-24e3-47d7-a46e-0330585c5afa",
+      "name": "Section 2: Broker Verification Gate",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1264,
+        -208
+      ],
+      "parameters": {
+        "content": "### 2. Broker Verification Gate\nConfirms exposure for CSV/PDF brief or zeroes it under Chapter 99.",
+        "width": 1232,
+        "height": 144,
+        "color": 3
+      }
     }
   ],
   "connections": {

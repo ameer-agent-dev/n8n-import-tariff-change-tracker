@@ -121,7 +121,9 @@
           "name": "Postgres"
         }
       },
-      "alwaysOutputData": true
+      "alwaysOutputData": true,
+      "notes": "Applies broker decision and preserves original variance metadata for audit.",
+      "notesInFlow": true
     },
     {
       "id": "a1651343-0242-4d5b-8ba7-1b9d0eb46131",
@@ -136,7 +138,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const req = $('When Called to Generate Tariff Brief').first().json || {};\nconst dbRows = $('Query Supplier Exposure Lines').all().map((i) => i.json).filter((r) => Boolean(r && r.po_number));\nconst lines = dbRows.length > 0 ? dbRows : [req];\nconst generatedAt = new Date().toISOString();\nconst esc = (s) => String(s === undefined || s === null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst toCents = (v) => Math.round((Number(v) || 0) * 100);\nconst fmtCents = (c) => (c / 100).toFixed(2);\nlet totalPoCents = 0;\nlet totalBaseCents = 0;\nlet totalNewCents = 0;\nlet totalVarCents = 0;\nlet rowsHtml = '';\nfor (const r of lines) {\n  totalPoCents += toCents(r.po_value);\n  totalBaseCents += toCents(r.baseline_duty_usd);\n  totalNewCents += toCents(r.new_duty_usd);\n  totalVarCents += toCents(r.dollar_variance);\n  rowsHtml += '<tr><td>' + esc(r.po_number) + '</td><td>' + esc(r.sku) + '</td><td><code>' + esc(r.hts_code) + '</code></td><td class=\"num\">$' + esc(r.po_value) + '</td><td class=\"num\">' + esc(r.baseline_duty_rate_pct) + '%</td><td class=\"num\">' + esc(r.new_duty_rate_pct) + '%</td><td class=\"num\">$' + esc(r.baseline_duty_usd) + '</td><td class=\"num\">$' + esc(r.new_duty_usd) + '</td><td class=\"num var\">+$' + esc(r.dollar_variance) + '</td></tr>';\n}\nconst totalPoStr = fmtCents(totalPoCents);\nconst totalBaseStr = fmtCents(totalBaseCents);\nconst totalNewStr = fmtCents(totalNewCents);\nconst totalVarStr = fmtCents(totalVarCents);\nconst html = '<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>body{font-family:Arial,Helvetica,sans-serif;color:#0f172a;margin:32px;line-height:1.45;}h1{color:#1e3a8a;border-bottom:3px solid #2563eb;padding-bottom:8px;margin-bottom:6px;}.banner{background:#eff6ff;border:1px solid #bfdbfe;padding:14px;border-radius:6px;margin:14px 0;}.kpi{display:flex;gap:18px;margin:16px 0;}.card{flex:1;background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:12px;}.card h4{margin:0 0 4px 0;font-size:11px;text-transform:uppercase;color:#475569;}.card p{margin:0;font-size:18px;font-weight:bold;color:#0f172a;}.card.alert p{color:#b91c1c;}table{width:100%;border-collapse:collapse;margin-top:14px;font-size:12px;}th,td{border:1px solid #cbd5e1;padding:8px;text-align:left;}th{background:#f1f5f9;}td.num{text-align:right;font-variant-numeric:tabular-nums;}td.var{color:#b91c1c;font-weight:bold;}tfoot td{background:#f8fafc;font-weight:bold;}.footer{margin-top:24px;font-size:11px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:10px;}</style></head><body><h1>SUPPLIER TARIFF-IMPACT EXPOSURE BRIEF</h1><div class=\"banner\"><strong>Supplier:</strong> ' + esc(req.supplier_name) + ' (<code>' + esc(req.supplier_code) + '</code>)<br/><strong>Federal Register Notice:</strong> ' + esc(req.document_number) + ' &mdash; ' + esc(req.notice_title) + '<br/><strong>Effective Date:</strong> ' + esc(req.effective_date || 'Immediate') + ' | <strong>Customs Verified By:</strong> ' + esc(req.verified_by || 'customs-broker') + '<br/><strong>Generated At:</strong> ' + esc(generatedAt) + '</div><div class=\"kpi\"><div class=\"card\"><h4>Exposed Open PO Value</h4><p>$' + esc(totalPoStr) + ' USD</p></div><div class=\"card\"><h4>New Projected Duty</h4><p>$' + esc(totalNewStr) + ' USD</p></div><div class=\"card alert\"><h4>Confirmed Dollar Variance</h4><p>+$' + esc(totalVarStr) + ' USD</p></div></div><h3>Confirmed Open Purchase Order Line-Item Impact</h3><table><thead><tr><th>PO Number</th><th>SKU</th><th>10-Digit HTS</th><th>Open PO Value</th><th>Base Rate</th><th>New Rate</th><th>Base Duty</th><th>New Duty</th><th>Dollar Variance</th></tr></thead><tbody>' + rowsHtml + '</tbody><tfoot><tr><td colspan=\"3\">Supplier Confirmed Total (' + lines.length + ' PO line(s))</td><td class=\"num\">$' + esc(totalPoStr) + '</td><td colspan=\"2\"></td><td class=\"num\">$' + esc(totalBaseStr) + '</td><td class=\"num\">$' + esc(totalNewStr) + '</td><td class=\"num var\">+$' + esc(totalVarStr) + '</td></tr></tfoot></table><h3>Recommended Procurement &amp; Customs Actions</h3><ul><li>Verify shipment Incoterms and customs entry date against effective date <strong>' + esc(req.effective_date || 'TBD') + '</strong>.</li><li>Review tariff-engineering, alternate country-of-origin sourcing, or Chapter 99 exclusion eligibility before vessel departure.</li><li>Reconcile landed-cost CSV archive: <code>' + esc(req.csv_minio_key || 'N/A') + '</code> in MinIO bucket <code>tariff-briefs</code>.</li></ul><div class=\"footer\">Generated deterministically by n8n HTS Tariff-Change &amp; Federal Register Exposure Ledger ($0/mo Gotenberg Chromium PDF Engine, PostgreSQL NUMERIC(12,2)).</div></body></html>';\nconst htmlBin = await this.helpers.prepareBinaryData(Buffer.from(html, 'utf8'), 'index.html', 'text/html');\nhtmlBin.fileName = 'index.html';\nhtmlBin.fileExtension = 'html';\nhtmlBin.mimeType = 'text/html';\nreturn [{\n  json: {\n    event_id: Number(req.event_id || 0),\n    event_code: String(req.event_code || ''),\n    document_number: String(req.document_number || ''),\n    notice_title: String(req.notice_title || ''),\n    effective_date: String(req.effective_date || ''),\n    supplier_code: String(req.supplier_code || 'UNKNOWN'),\n    supplier_name: String(req.supplier_name || 'Unknown Supplier'),\n    buyer_email: String(req.buyer_email || 'buyer-metals@local.test'),\n    po_number: String(req.po_number || ''),\n    sku: String(req.sku || ''),\n    hts_code: String(req.hts_code || ''),\n    dollar_variance: String(req.dollar_variance || totalVarStr),\n    supplier_total_variance: totalVarStr,\n    line_count: lines.length,\n    csv_minio_key: String(req.csv_minio_key || ''),\n    generated_at: generatedAt\n  },\n  binary: { index_html: htmlBin }\n}];"
-      }
+      },
+      "notes": "Builds escaped HTML so Gotenberg renders a clean, printable audit PDF.",
+      "notesInFlow": true
     },
     {
       "id": "6ed80f0a-8cde-4de4-ab7e-e4597081f2fd",
@@ -188,7 +192,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const meta = $('Build Supplier Tariff Brief HTML').first().json;\nconst pdfBuf = await this.helpers.getBinaryDataBuffer(0, 'pdf_data');\nconst safeSup = String(meta.supplier_code || 'SUPPLIER').replace(/[^A-Za-z0-9_-]/g, '_');\nconst safeDoc = String(meta.document_number || 'NOTICE').replace(/[^A-Za-z0-9_-]/g, '_');\nconst fileName = 'tariff_brief_' + safeSup + '_' + safeDoc + '_ev' + String(meta.event_id || 0) + '.pdf';\nconst minioFolder = 'briefs/' + safeSup;\nconst pdfBin = await this.helpers.prepareBinaryData(pdfBuf, fileName, 'application/pdf');\npdfBin.fileName = fileName;\npdfBin.fileExtension = 'pdf';\npdfBin.mimeType = 'application/pdf';\nreturn [{\n  json: {\n    event_id: meta.event_id,\n    event_code: meta.event_code,\n    document_number: meta.document_number,\n    notice_title: meta.notice_title,\n    effective_date: meta.effective_date,\n    supplier_code: meta.supplier_code,\n    supplier_name: meta.supplier_name,\n    buyer_email: meta.buyer_email,\n    po_number: meta.po_number,\n    sku: meta.sku,\n    hts_code: meta.hts_code,\n    dollar_variance: meta.dollar_variance,\n    supplier_total_variance: meta.supplier_total_variance,\n    csv_minio_key: meta.csv_minio_key,\n    brief_filename: fileName,\n    minio_folder: minioFolder,\n    brief_pdf_minio_key: minioFolder + '/' + fileName,\n    pdf_size_bytes: pdfBuf.length\n  },\n  binary: { pdf_data: pdfBin }\n}];"
-      }
+      },
+      "notes": "Builds escaped HTML so Gotenberg renders a clean, printable audit PDF.",
+      "notesInFlow": true
     },
     {
       "id": "527d2627-29bd-41a4-9438-161fe85874ee",
@@ -217,7 +223,9 @@
       "retryOnFail": true,
       "maxTries": 2,
       "waitBetweenTries": 1000,
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Archives immutable PDF evidence in MinIO so audit artifacts survive container restarts.",
+      "notesInFlow": true
     },
     {
       "id": "db4c5bec-a20a-4ddb-997e-30e9694e9cc3",
@@ -284,7 +292,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "b9a1a79a-b9a6-43a6-880d-6d59fbe8b40d",
@@ -392,7 +402,9 @@
         0,
         304
       ],
-      "parameters": {}
+      "parameters": {},
+      "notes": "Catches unhandled workflow crashes so failures are logged and alerted without silent drops.",
+      "notesInFlow": true
     },
     {
       "id": "43a0dec8-992a-45aa-a63c-8f4385a5a764",
@@ -438,7 +450,9 @@
           "name": "Redis"
         }
       },
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Tracks API error attempts in Redis to drive exponential retry backoff.",
+      "notesInFlow": true
     },
     {
       "id": "07a7f81f-be0e-43b9-80b5-e6824003ab48",
@@ -497,7 +511,9 @@
           "name": "Postgres"
         }
       },
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Uses ON CONFLICT deduplication so retried deliveries stay strictly idempotent.",
+      "notesInFlow": true
     },
     {
       "id": "246e7da6-4ff8-4e3e-9df5-561e50ce0f75",
@@ -520,6 +536,38 @@
         }
       },
       "onError": "continueRegularOutput"
+    },
+    {
+      "id": "dfff6b5e-c14c-4c51-b106-f64d699d14ad",
+      "name": "Section 1: Supplier PDF Brief",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -208
+      ],
+      "parameters": {
+        "content": "### 1. Supplier PDF Brief\nRenders per-supplier tariff impact PDF, archives to MinIO, emails buyer.",
+        "width": 1168,
+        "height": 144,
+        "color": 4
+      }
+    },
+    {
+      "id": "30bb8149-cf9b-4354-b062-aac996efc641",
+      "name": "Section 2: API Backoff Error Router",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        -208
+      ],
+      "parameters": {
+        "content": "### 2. API Backoff Error Router\nLogs upstream 403/5xx failures with exponential Redis backoff.",
+        "width": 1168,
+        "height": 144,
+        "color": 7
+      }
     }
   ],
   "connections": {
